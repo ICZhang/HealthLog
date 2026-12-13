@@ -480,13 +480,17 @@ async function resetForm() {
 
   const morningList = document.getElementById("morning-meds-list");
   const eveningList = document.getElementById("evening-meds-list");
+  const bedtimeList = document.getElementById("bedtime-meds-list");
   if (morningList) morningList.innerHTML = "";
   if (eveningList) eveningList.innerHTML = "";
+  if (bedtimeList) bedtimeList.innerHTML = "";
 
   const morningTimeInput = document.getElementById("morning-meds-time");
   const eveningTimeInput = document.getElementById("evening-meds-time");
+  const bedtimeTimeInput = document.getElementById("bedtime-meds-time");
   if (morningTimeInput) morningTimeInput.value = "";
   if (eveningTimeInput) eveningTimeInput.value = "";
+  if (bedtimeTimeInput) bedtimeTimeInput.value = "";
 
   bmContainer.innerHTML = "";
   formulaContainer.innerHTML = "";
@@ -530,7 +534,8 @@ async function resetForm() {
   // Reload medications and restore custom/highlighted foods from settings
   await Promise.all([
     loadUserMedications(),
-    typeof loadUserCustomFoods === "function" ? loadUserCustomFoods() : Promise.resolve()
+    typeof loadUserCustomFoods === "function" ? loadUserCustomFoods() : Promise.resolve(),
+    typeof loadUserCustomEnzymes === "function" ? loadUserCustomEnzymes() : Promise.resolve()
   ]);
 }
 
@@ -577,6 +582,7 @@ function getFormData() {
   
   const morningMeds = extractMedSection("morning-med", "morning-meds-time");
   const eveningMeds = extractMedSection("evening-med", "evening-meds-time");
+  const bedtimeMeds = extractMedSection("bedtime-med", "bedtime-meds-time");
 
   // Capture handwashing status per BM
   const handwashStatus = [];
@@ -724,6 +730,7 @@ function getFormData() {
     time: document.getElementById("log-time")?.value || "",
     morningMeds,
     eveningMeds,
+    bedtimeMeds,
     waterGoal: parseFloat(document.getElementById("water-goal-input")?.value) || 8,
     formulaGoal: parseFloat(document.getElementById("formula-goal-input")?.value) || 80,
     bowelMovements: bmData,
@@ -736,7 +743,8 @@ function getFormData() {
     enzymes: {
       noFenol: { checked: document.getElementById("enzyme-no-fenol")?.checked || false, notes: document.getElementById("enzyme-no-fenol-notes")?.value || "" },
       carbDgts: { checked: document.getElementById("enzyme-carb-dgts")?.checked || false, notes: document.getElementById("enzyme-carb-dgts-notes")?.value || "" },
-      chew: { checked: document.getElementById("enzyme-chew")?.checked || false, notes: document.getElementById("enzyme-chew-notes")?.value || "" }
+      chew: { checked: document.getElementById("enzyme-chew")?.checked || false, notes: document.getElementById("enzyme-chew-notes")?.value || "" },
+      ...collectCustomEnzymes()
     },
     soups: loggedSoups,
     foods: foodData,
@@ -894,6 +902,7 @@ function populateFormForEdit(id, data) {
     document.getElementById("enzyme-chew").checked = !!data.enzymes.chew?.checked;
     document.getElementById("enzyme-chew-notes").value = data.enzymes.chew?.notes || "";
   }
+  applyCustomEnzymeValues(data.enzymes || {});
 
   // Populate Morning Meds
   const morningList = document.getElementById("morning-meds-list");
@@ -918,6 +927,19 @@ function populateFormForEdit(id, data) {
       if (eveningTimeEl) eveningTimeEl.value = data.eveningMeds.timeTaken || "";
       const list = Array.isArray(data.eveningMeds.list) ? data.eveningMeds.list : (Array.isArray(data.eveningMeds) ? data.eveningMeds : []);
       list.forEach(med => eveningList.appendChild(createMedRow("evening-med", med)));
+    }
+  }
+
+  // Populate Bedtime Meds
+  const bedtimeList = document.getElementById("bedtime-meds-list");
+  const bedtimeTimeEl = document.getElementById("bedtime-meds-time");
+
+  if (bedtimeList) {
+    bedtimeList.innerHTML = "";
+    if (data.bedtimeMeds) {
+      if (bedtimeTimeEl) bedtimeTimeEl.value = data.bedtimeMeds.timeTaken || "";
+      const list = Array.isArray(data.bedtimeMeds.list) ? data.bedtimeMeds.list : (Array.isArray(data.bedtimeMeds) ? data.bedtimeMeds : []);
+      list.forEach(med => bedtimeList.appendChild(createMedRow("bedtime-med", med)));
     }
   }
 
@@ -1226,8 +1248,14 @@ function showViewModal(data) {
     { key: "chew", label: "Chewable" }
   ];
 
-  const activeEnzymes = data.enzymes 
-    ? enzymeList
+  const customEnzymeEntries = data.enzymes
+    ? Object.entries(data.enzymes)
+        .filter(([k, v]) => k.startsWith("custom_") && v && v.name)
+        .map(([k, v]) => ({ key: k, label: v.name }))
+    : [];
+
+  const activeEnzymes = data.enzymes
+    ? [...enzymeList, ...customEnzymeEntries]
         .filter(e => data.enzymes[e.key]?.checked)
         .map(e => {
           const rawVal = data.enzymes[e.key]?.notes || "";
@@ -1279,6 +1307,11 @@ function showViewModal(data) {
     <p><strong>Evening Meds:</strong></p>
     <ul>
       ${renderMedSection(data.eveningMeds)}
+    </ul>
+
+    <p><strong>Bedtime Meds:</strong></p>
+    <ul>
+      ${renderMedSection(data.bedtimeMeds)}
     </ul>
 
     <p><strong>Herbal Meds:</strong></p>
@@ -1501,6 +1534,51 @@ document.querySelectorAll('input[type="date"]').forEach(input => {
 
 window.activeCalendarMonth = null;
 
+// Previous / next month buttons for every analytics calendar
+function stepCalendarMonth(delta) {
+  const startInput = document.getElementById("analytics-start-date");
+  const endInput = document.getElementById("analytics-end-date");
+  if (!startInput || !endInput) return;
+
+  const base = window.activeCalendarMonth || (startInput.value || "").slice(0, 7) || new Date().toISOString().slice(0, 7);
+  const [y, m] = base.split("-").map(Number);
+  if (!y || !m) return;
+
+  const target = new Date(y, m - 1 + delta, 1);
+  const tKey = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}`;
+  setCalendarMonth(tKey);
+}
+
+// Point the From/To range, calendar and average panel at the same month
+function setCalendarMonth(tKey) {
+  const startInput = document.getElementById("analytics-start-date");
+  const endInput = document.getElementById("analytics-end-date");
+  if (!startInput || !endInput) return;
+  const [ty, tm] = tKey.split("-").map(Number);
+  const tFirst = `${tKey}-01`;
+  const tLast = `${tKey}-${String(new Date(ty, tm, 0).getDate()).padStart(2, "0")}`;
+
+  const curStart = startInput.value;
+  const curEnd = endInput.value;
+  const singleMonth = curStart && curEnd && curStart.slice(0, 7) === curEnd.slice(0, 7);
+
+  if (!curStart || !curEnd || singleMonth) {
+    // Single-month range: move the whole range to the new month
+    startInput.value = tFirst;
+    endInput.value = tLast;
+  } else {
+    // Multi-month range: widen it only if the new month falls outside
+    if (tFirst < curStart) startInput.value = tFirst;
+    if (tLast > curEnd) endInput.value = tLast;
+  }
+
+  window.activeCalendarMonth = tKey;
+  renderAnalyticsChart();
+}
+
+document.getElementById("calendar-prev-btn")?.addEventListener("click", () => stepCalendarMonth(-1));
+document.getElementById("calendar-next-btn")?.addEventListener("click", () => stepCalendarMonth(1));
+
 function renderPainCalendar(startDate, endDate, records) {
   const grid = document.getElementById("calendar-grid");
   const titleHeader = document.getElementById("calendar-title");
@@ -1701,6 +1779,176 @@ document.getElementById("analytics-view-select")?.addEventListener("change", (e)
   renderAnalyticsChart();
 });
 
+// ---------- Average daily intake panel ----------
+const AVERAGE_VIEW_INFO = {
+  formula: { label: "Formula Intake", unit: "scoops" },
+  water: { label: "Water Intake", unit: "cups" },
+  walk: { label: "Walking", unit: "minutes" },
+  sleep: { label: "Sleep", unit: "hours" }
+};
+
+// Daily totals for a view across ALL records (ignores the From/To filter)
+function getAllDailyTotals(view, records) {
+  const by = {};
+  records.forEach(item => {
+    const d = item.data || item;
+    const date = d.date;
+    if (!date) return;
+
+    if (view === "formula") {
+      const entries = d.formulaHydration || d.formula || [];
+      let total = 0;
+      (Array.isArray(entries) ? entries : []).forEach(f => {
+        const n = typeof f === "object" && f !== null ? parseFloat(f.amount || f.scoops || 0) : parseFloat(f || 0);
+        total += isNaN(n) ? 0 : n;
+      });
+      if (total > 0) by[date] = (by[date] || 0) + total;
+    } else if (view === "water") {
+      const entries = d.warmWater || d.water || [];
+      let total = 0;
+      if (Array.isArray(entries)) {
+        total = entries.reduce((sum, e) => {
+          const v = typeof e === "object" && e !== null ? parseFloat(e.amount || e.cups || 1) : parseFloat(e);
+          return sum + (isNaN(v) ? 1 : v);
+        }, 0);
+      } else {
+        const p = parseFloat(entries);
+        total = isNaN(p) ? 0 : p;
+      }
+      if (total > 0) by[date] = (by[date] || 0) + total;
+    } else if (view === "walk") {
+      const v = parseFloat(d.selfCare?.walkMinutes || 0);
+      if (v > 0) by[date] = v;
+    } else if (view === "sleep") {
+      const v = parseFloat(d.selfCare?.sleepHours || 0);
+      if (v > 0) by[date] = v;
+    }
+  });
+  return by;
+}
+
+function isValidDateStr(str) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str || "")) return false;
+  const [y, m, d] = str.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+function formatAvgDate(str) {
+  return new Date(str + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function renderAveragePanel(view, records) {
+  const panel = document.getElementById("average-panel");
+  const info = AVERAGE_VIEW_INFO[view];
+  if (!panel || !info) return;
+
+  const byDate = getAllDailyTotals(view, records);
+  const dates = Object.keys(byDate).sort();
+
+  window.avgState = window.avgState || { mode: "month", month: "", start: "", end: "" };
+  const st = window.avgState;
+  // Month mode follows the calendar's active month so everything stays in sync
+  const now = new Date();
+  st.month = window.activeCalendarMonth || st.month ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+  panel.style.display = "block";
+  panel.innerHTML = `
+    <h4 style="margin: 0 0 10px 0; text-align: center;">Average Daily ${info.label}</h4>
+    <div style="display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+      <select id="avg-mode" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;">
+        <option value="month">Entire month</option>
+        <option value="range">Date range</option>
+      </select>
+      <span id="avg-month-wrap"><input type="month" id="avg-month" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" /></span>
+      <span id="avg-range-wrap" style="display: none; align-items: center; gap: 6px;">
+        <input type="date" id="avg-start" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" />
+        <span>to</span>
+        <input type="date" id="avg-end" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" />
+      </span>
+    </div>
+    <div id="avg-result" style="text-align: center; font-size: 0.95rem;"></div>
+  `;
+
+  const modeEl = panel.querySelector("#avg-mode");
+  const monthEl = panel.querySelector("#avg-month");
+  const startEl = panel.querySelector("#avg-start");
+  const endEl = panel.querySelector("#avg-end");
+  const resultEl = panel.querySelector("#avg-result");
+  const analyticsFrom = () => document.getElementById("analytics-start-date")?.value || "";
+  const analyticsTo = () => document.getElementById("analytics-end-date")?.value || "";
+  if (!st.start) st.start = analyticsFrom();
+  if (!st.end) st.end = analyticsTo();
+  modeEl.value = st.mode;
+  monthEl.value = st.month;
+  startEl.value = st.start;
+  endEl.value = st.end;
+
+  const showError = msg => { resultEl.innerHTML = `<span style="color: #c0392b;">${msg}</span>`; };
+
+  const compute = () => {
+    st.mode = modeEl.value;
+    st.month = monthEl.value;
+    st.start = startEl.value;
+    st.end = endEl.value;
+    panel.querySelector("#avg-month-wrap").style.display = st.mode === "month" ? "inline" : "none";
+    panel.querySelector("#avg-range-wrap").style.display = st.mode === "range" ? "inline-flex" : "none";
+
+    let s, e;
+    const notes = [];
+
+    if (st.mode === "month") {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(st.month)) return showError("Please select a valid month.");
+      const [y, m] = st.month.split("-").map(Number);
+      s = `${st.month}-01`;
+      e = `${st.month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
+    } else {
+      if (!isValidDateStr(st.start) || !isValidDateStr(st.end)) return showError("Please enter two valid dates.");
+      s = st.start;
+      e = st.end;
+      if (s > e) { [s, e] = [e, s]; notes.push("End date was before start date, so they were swapped."); }
+    }
+
+    if (!dates.length) return showError("No logged data to average yet.");
+    const first = dates[0];
+    const last = dates[dates.length - 1];
+    if (s < first) { s = first; notes.push(`Start adjusted to first entry (${formatAvgDate(first)}).`); }
+    if (e > last) { e = last; notes.push(`End adjusted to last entry (${formatAvgDate(last)}).`); }
+    if (s > e) return showError("No logged entries fall in that range.");
+
+    const inRange = dates.filter(d => d >= s && d <= e);
+    const total = inRange.reduce((sum, d) => sum + byDate[d], 0);
+    // Count every calendar day in the range, including days with nothing recorded
+    const dayCount = Math.round((new Date(e + "T00:00:00") - new Date(s + "T00:00:00")) / 86400000) + 1;
+    const avg = Math.round((total / dayCount) * 100) / 100;
+
+    resultEl.innerHTML = `
+      <div style="font-size: 1.4rem; font-weight: bold; color: #2c3e50;">${avg} ${info.unit}/day</div>
+      <div style="color: #555; margin-top: 4px;">${formatAvgDate(s)} – ${formatAvgDate(e)} · averaged over ${dayCount} day${dayCount === 1 ? "" : "s"} (${inRange.length} with entries)</div>
+      ${notes.map(n => `<div style="color: #7f8c8d; font-size: 0.8rem; margin-top: 4px;">${n}</div>`).join("")}
+    `;
+  };
+
+  // Choosing a month here moves the calendar and the overview chart too
+  monthEl.addEventListener("change", () => {
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(monthEl.value)) setCalendarMonth(monthEl.value);
+    else compute();
+  });
+  // Switching to "Date range" defaults to the From/To dates at the top of analytics
+  modeEl.addEventListener("change", () => {
+    if (modeEl.value === "range") {
+      startEl.value = analyticsFrom();
+      endEl.value = analyticsTo();
+    }
+  });
+  [modeEl, startEl, endEl].forEach(el => {
+    el.addEventListener("change", compute);
+    el.addEventListener("input", compute);
+  });
+  compute();
+}
+
 async function renderAnalyticsChart() {
   const startDate = document.getElementById("analytics-start-date")?.value;
   const endDate = document.getElementById("analytics-end-date")?.value;
@@ -1715,6 +1963,9 @@ async function renderAnalyticsChart() {
     foodListContainer.innerHTML = "";
   }
 
+  const avgPanel = document.getElementById("average-panel");
+  if (avgPanel) avgPanel.style.display = "none";
+
   const titleCard = chartTitle?.closest(".card") || chartTitle?.parentElement;
   const canvasCard = canvas?.closest(".card") || canvas?.parentElement;
 
@@ -1723,12 +1974,12 @@ async function renderAnalyticsChart() {
   const records = window.allRecords || allPastRecords || [];
 
   // Toggle chart container visibility based on active view
-  if (activeView === "food" || activeView === "foods") {
+  if (activeView === "food" || activeView === "foods" || activeView === "enzyme") {
     if (titleCard) titleCard.style.display = "none";
     if (canvasCard) canvasCard.style.display = "none";
     if (foodListContainer) foodListContainer.style.display = "block";
     
-    await renderFirstFoodCalendar(startDate, endDate, records);
+    await renderFirstFoodCalendar(startDate, endDate, records, activeView === "enzyme" ? "enzyme" : "food");
     return; // Safely exits so no chart logic runs
   } else {
     if (titleCard) titleCard.style.display = "block";
@@ -1866,6 +2117,7 @@ async function renderAnalyticsChart() {
   
     drawScatterChart(canvas, labels, data, "#f1c40f", "Formula Scoops", "Total Scoops", "Date", formulaGoal, "Scoops", 10);
     renderFormulaCalendar(startDate, endDate, records);
+    renderAveragePanel("formula", records);
 
   // --- WATER VIEW ---
   } else if (activeView === "water") {
@@ -1906,6 +2158,7 @@ async function renderAnalyticsChart() {
   
     drawScatterChart(canvas, labels, data, "#1abc9c", "Cups of Water", "Cups of Water", "Date", waterGoal, "Cups", 1);
     renderWaterCalendar(startDate, endDate, records);
+    renderAveragePanel("water", records);
 
   // --- WALK / STEPS VIEW ---
   } else if (activeView === "walk" || activeView === "steps") {
@@ -1937,6 +2190,7 @@ async function renderAnalyticsChart() {
     // Ensure walkGoal is passed as the 8th argument
     drawScatterChart(canvas, labels, data, "#e67e22", "Walk Duration", "Minutes", "Date", walkGoal, "Minutes", 10);
     renderWalkCalendar(startDate, endDate, records);
+    renderAveragePanel("walk", records);
 
   // --- SLEEP VIEW ---
   } else if (activeView === "sleep") {
@@ -1968,6 +2222,32 @@ async function renderAnalyticsChart() {
     // Ensure sleepGoal is passed as the 8th argument
     drawScatterChart(canvas, labels, data, "#9b59b6", "Sleep Duration", "Hours", "Date", sleepGoal, "Hours", 2);
     renderSleepCalendar(startDate, endDate, records);
+    renderAveragePanel("sleep", records);
+
+  // --- SOLID FOOD DAYS VIEW ---
+  } else if (activeView === "solid") {
+    const solidDays = getSolidFoodDays(records);
+    const allDates = records.map(r => (r.data || r).date).filter(Boolean).sort();
+
+    let ate = 0;
+    let didNot = 0;
+    if (allDates.length) {
+      let s = startDate && startDate > allDates[0] ? startDate : allDates[0];
+      let e = endDate && endDate < allDates[allDates.length - 1] ? endDate : allDates[allDates.length - 1];
+      const cur = new Date(s + "T00:00:00");
+      const end = new Date(e + "T00:00:00");
+      while (cur <= end) {
+        const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`;
+        if (solidDays.has(key)) ate++; else didNot++;
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+
+    if (chartTitle) {
+      chartTitle.innerText = `Solid Food Days: ${ate} ate / ${didNot} did not (${ate + didNot} days)`;
+    }
+    drawChart(canvas, ["Ate Solid Food", "No Solid Food"], [ate, didNot], ["#2ecc71", "#bdc3c7"], "Days");
+    renderSolidFoodCalendar(solidDays);
 
   // --- MOOD VIEW ---
   } else if (activeView === "mood") {
@@ -2483,10 +2763,138 @@ export async function loadUserCustomFoods() {
   });
 }
 
+// ---------- Custom Enzymes ----------
+function enzymeKey(name) {
+  return "custom_" + name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function createCustomEnzymeRow(name) {
+  const key = enzymeKey(name);
+  const row = document.createElement("div");
+  row.className = "enzyme-row new-food-highlight";
+  row.dataset.enzymeKey = key;
+  row.dataset.enzymeName = name;
+
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.id = "enzyme-" + key;
+  const label = document.createElement("label");
+  label.htmlFor = cb.id;
+  label.textContent = name;
+  const notes = document.createElement("input");
+  notes.type = "text";
+  notes.placeholder = "Notes";
+  notes.className = "custom-enzyme-notes";
+
+  row.append(cb, label, notes);
+  return row;
+}
+
+function collectCustomEnzymes() {
+  const out = {};
+  document.querySelectorAll("#custom-enzymes-grid .enzyme-row").forEach(row => {
+    out[row.dataset.enzymeKey] = {
+      name: row.dataset.enzymeName,
+      checked: row.querySelector('input[type="checkbox"]').checked,
+      notes: row.querySelector(".custom-enzyme-notes").value || ""
+    };
+  });
+  return out;
+}
+
+function applyCustomEnzymeValues(enzymes) {
+  const grid = document.getElementById("custom-enzymes-grid");
+  if (!grid) return;
+  // Make sure a row exists for any custom enzyme recorded in this log
+  Object.entries(enzymes).forEach(([key, val]) => {
+    if (key.startsWith("custom_") && val && val.name &&
+        !grid.querySelector(`[data-enzyme-key="${key}"]`)) {
+      grid.appendChild(createCustomEnzymeRow(val.name));
+    }
+  });
+  grid.querySelectorAll(".enzyme-row").forEach(row => {
+    const val = enzymes[row.dataset.enzymeKey];
+    row.querySelector('input[type="checkbox"]').checked = !!val?.checked;
+    row.querySelector(".custom-enzyme-notes").value = val?.notes || "";
+  });
+}
+
+async function getStoredCustomEnzymes() {
+  const user = currentUser || auth.currentUser;
+  if (!user) return [];
+  try {
+    const snap = await getDoc(doc(db, "users", user.uid, "logs", "food_settings"));
+    if (snap.exists() && Array.isArray(snap.data().customEnzymes)) return snap.data().customEnzymes;
+  } catch (err) {
+    console.error("Error loading custom enzymes:", err);
+  }
+  return [];
+}
+
+async function saveCustomEnzymes(list) {
+  const user = auth.currentUser;
+  if (!user) return;
+  try {
+    await setDoc(doc(db, "users", user.uid, "logs", "food_settings"), { customEnzymes: list }, { merge: true });
+  } catch (err) {
+    console.error("Error saving custom enzymes:", err);
+  }
+}
+
+export async function loadUserCustomEnzymes() {
+  const grid = document.getElementById("custom-enzymes-grid");
+  if (!grid) return;
+  const list = await getStoredCustomEnzymes();
+  list.forEach(e => {
+    if (e && e.name && !grid.querySelector(`[data-enzyme-key="${enzymeKey(e.name)}"]`)) {
+      grid.appendChild(createCustomEnzymeRow(e.name));
+    }
+  });
+}
+
 // Setup Event Handlers
 document.addEventListener("DOMContentLoaded", () => {
   // Load custom foods when page mounts
   loadUserCustomFoods();
+  loadUserCustomEnzymes();
+
+  const addEnzymeBtn = document.getElementById("add-custom-enzyme-btn");
+  if (addEnzymeBtn) {
+    addEnzymeBtn.onclick = async () => {
+      const input = document.getElementById("new-enzyme-input");
+      const name = input ? input.value.trim() : "";
+      if (!name) return;
+      const grid = document.getElementById("custom-enzymes-grid");
+      const key = enzymeKey(name);
+      const builtIn = ["no-fenol", "no fenol", "carb dgts", "carb digest", "chewable", "chew"];
+      if (!key || key === "custom_" || builtIn.includes(name.toLowerCase()) ||
+          grid.querySelector(`[data-enzyme-key="${key}"]`)) {
+        input.value = "";
+        return;
+      }
+      const list = await getStoredCustomEnzymes();
+      if (!list.some(e => enzymeKey(e.name) === key)) {
+        list.push({ name });
+        await saveCustomEnzymes(list);
+      }
+      grid.appendChild(createCustomEnzymeRow(name));
+      input.value = "";
+    };
+  }
+
+  const removeEnzymeBtn = document.getElementById("remove-selected-enzyme-btn");
+  if (removeEnzymeBtn) {
+    removeEnzymeBtn.onclick = async () => {
+      const rows = Array.from(document.querySelectorAll("#custom-enzymes-grid .enzyme-row"))
+        .filter(r => r.querySelector('input[type="checkbox"]').checked);
+      if (!rows.length) return;
+      const keys = new Set(rows.map(r => r.dataset.enzymeKey));
+      const list = (await getStoredCustomEnzymes()).filter(e => !keys.has(enzymeKey(e.name)));
+      rows.forEach(r => r.remove());
+      await saveCustomEnzymes(list);
+    };
+  }
+
 
   // Add Custom Food Handler
   const addFoodBtn = document.getElementById("add-custom-food-btn");
@@ -2665,7 +3073,7 @@ function renderWaterCalendar(startDate, endDate, records) {
 }
 
 // Helper to render unified totals grid
-function renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTotals, unitLabel, badgeColor) {
+function renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTotals, unitLabel, badgeColor, badgeFormatter) {
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   dayNames.forEach(day => {
     const header = document.createElement("div");
@@ -2698,7 +3106,7 @@ function renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTota
     if (total > 0) {
       const badge = document.createElement("span");
       badge.style.cssText = `background-color: ${badgeColor}; color: #fff; border-radius: 3px; padding: 1px 4px; font-size: 0.65rem; font-weight: 600; white-space: nowrap;`;
-      badge.innerText = `${total} ${unitLabel}`;
+      badge.innerText = badgeFormatter ? badgeFormatter(total) : `${total} ${unitLabel}`;
       cell.appendChild(badge);
     }
 
@@ -3286,7 +3694,9 @@ function renderSummaryCalendar(startDate, endDate, records) {
   }
 }
 
-export async function renderFirstFoodCalendar(startDate, endDate, records) {
+export async function renderFirstFoodCalendar(startDate, endDate, records, mode = "food") {
+  const isEnzymeMode = mode === "enzyme";
+  const itemWord = isEnzymeMode ? "Enzyme" : "Food";
   const grid = document.getElementById("calendar-grid");
   const titleHeader = document.getElementById("calendar-title");
   const navContainer = document.getElementById("calendar-month-nav");
@@ -3298,7 +3708,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records) {
   // Retrieve custom foods from Firestore instead of localStorage
   let customFoods = [];
   const user = currentUser || auth.currentUser;
-  if (user) {
+  if (user && !isEnzymeMode) {
     try {
       const docRef = doc(db, "users", user.uid, "logs", "food_settings");
       const docSnap = await getDoc(docRef);
@@ -3328,6 +3738,17 @@ export async function renderFirstFoodCalendar(startDate, endDate, records) {
     const logData = item.data || item;
     const logDate = logData.date;
     if (!logDate) return;
+
+    // Enzyme mode: first date each added (custom) enzyme was logged as taken
+    if (isEnzymeMode) {
+      Object.entries(logData.enzymes || {}).forEach(([k, v]) => {
+        if (!k.startsWith("custom_") || !v || !v.name || !v.checked) return;
+        const n = v.name.trim();
+        const formatted = n.charAt(0).toUpperCase() + n.slice(1);
+        if (!firstFoodDates[formatted]) firstFoodDates[formatted] = logDate;
+      });
+      return;
+    }
 
     // Flatten ingredients from 'soups', 'foods', or 'foodData'
     const ingredientsToProcess = [];
@@ -3435,7 +3856,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records) {
 
   if (titleHeader) {
     const monthName = new Date(activeYear, activeMonthIndex, 1).toLocaleString("default", { month: "long" });
-    titleHeader.innerText = `${monthName} ${activeYear} First Food Introductions`;
+    titleHeader.innerText = `${monthName} ${activeYear} First ${itemWord} Introductions`;
   }
 
   // Map active month introductions
@@ -3539,10 +3960,10 @@ export async function renderFirstFoodCalendar(startDate, endDate, records) {
     const sortedIntroductions = Object.entries(firstFoodDates).sort((a, b) => b[1].localeCompare(a[1]));
 
     if (sortedIntroductions.length === 0) {
-      listContainer.innerHTML = `<p style="color: #7f8c8d; font-style: italic; font-size: 0.9rem; text-align: center;">No new foods introduced yet.</p>`;
+      listContainer.innerHTML = `<p style="color: #7f8c8d; font-style: italic; font-size: 0.9rem; text-align: center;">No new ${isEnzymeMode ? "enzymes" : "foods"} introduced yet.</p>`;
     } else {
       const title = document.createElement("h4");
-      title.innerText = "All Introduced Foods Log";
+      title.innerText = `All Introduced ${itemWord}s Log`;
       title.style.marginBottom = "10px";
       title.style.color = "#2c3e50";
       title.style.textAlign = "left";
@@ -3919,6 +4340,41 @@ function renderWalkCalendar(startDate, endDate, records) {
 }
 
 // Render Sleep Calendar
+// Dates (YYYY-MM-DD) on which any solid food (checked/with amount, or in a soup) was logged
+function getSolidFoodDays(records) {
+  const days = new Set();
+  records.forEach(item => {
+    const d = item.data || item;
+    if (!d.date) return;
+    const hasFood = Array.isArray(d.foods) && d.foods.some(f =>
+      f && (f.checked === true || (f.amount !== undefined && f.amount !== null && String(f.amount).trim() !== "")));
+    const hasSoup = Array.isArray(d.soups) && d.soups.some(sp =>
+      sp && Array.isArray(sp.ingredients) && sp.ingredients.length > 0);
+    if (hasFood || hasSoup) days.add(d.date);
+  });
+  return days;
+}
+
+function renderSolidFoodCalendar(solidDays) {
+  const grid = document.getElementById("calendar-grid");
+  const titleHeader = document.getElementById("calendar-title");
+  if (!grid) return;
+  grid.innerHTML = "";
+
+  const [activeYearStr, activeMonthStr] = (window.activeCalendarMonth || new Date().toISOString().slice(0, 7)).split("-");
+  const activeYear = parseInt(activeYearStr, 10);
+  const activeMonthIndex = parseInt(activeMonthStr, 10) - 1;
+
+  if (titleHeader) {
+    const monthName = new Date(activeYear, activeMonthIndex, 1).toLocaleString("default", { month: "long" });
+    titleHeader.innerText = `${monthName} ${activeYear} Solid Food Calendar`;
+  }
+
+  const dailyTotals = {};
+  solidDays.forEach(d => { dailyTotals[d] = 1; });
+  renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTotals, "", "#2ecc71", () => "Solids");
+}
+
 function renderSleepCalendar(startDate, endDate, records) {
   const grid = document.getElementById("calendar-grid");
   const titleHeader = document.getElementById("calendar-title");
@@ -3991,11 +4447,11 @@ function createMedRow(sectionPrefix, initialData = {}) {
 // Event delegation for remove buttons and toggle buttons inside med lists
 document.addEventListener("click", (e) => {
   if (e.target.classList.contains("remove-med-btn")) {
-    const row = e.target.closest(".morning-med-row, .evening-med-row");
+    const row = e.target.closest(".morning-med-row, .evening-med-row, .bedtime-med-row");
     if (row) row.remove();
   }
 
-  if (e.target.classList.contains("morning-med-active-toggle") || e.target.classList.contains("evening-med-active-toggle")) {
+  if (e.target.classList.contains("morning-med-active-toggle") || e.target.classList.contains("evening-med-active-toggle") || e.target.classList.contains("bedtime-med-active-toggle")) {
     const btn = e.target;
     const currentState = btn.getAttribute("data-state");
 
@@ -4023,9 +4479,11 @@ export async function loadUserMedications() {
 
   const morningList = document.getElementById("morning-meds-list");
   const eveningList = document.getElementById("evening-meds-list");
+  const bedtimeList = document.getElementById("bedtime-meds-list");
 
   if (morningList) morningList.innerHTML = "";
   if (eveningList) eveningList.innerHTML = "";
+  if (bedtimeList) bedtimeList.innerHTML = "";
 
   try {
     const docRef = doc(db, "users", user.uid, "logs", "medication_settings");
@@ -4049,6 +4507,17 @@ export async function loadUserMedications() {
       if (eveningList && Array.isArray(data.eveningMeds)) {
         data.eveningMeds.forEach(med => {
           eveningList.appendChild(createMedRow("evening-med", {
+            name: med.name,
+            active: med.active,
+            dosage: "",
+            notes: ""
+          }));
+        });
+      }
+
+      if (bedtimeList && Array.isArray(data.bedtimeMeds)) {
+        data.bedtimeMeds.forEach(med => {
+          bedtimeList.appendChild(createMedRow("bedtime-med", {
             name: med.name,
             active: med.active,
             dosage: "",
@@ -4085,7 +4554,8 @@ export async function saveMedicationsToFirebase() {
     const medDocRef = doc(db, "users", user.uid, "logs", "medication_settings");
     await setDoc(medDocRef, {
       morningMeds: parseMasterRows("morning-med"),
-      eveningMeds: parseMasterRows("evening-med")
+      eveningMeds: parseMasterRows("evening-med"),
+      bedtimeMeds: parseMasterRows("bedtime-med")
     }, { merge: true });
   } catch (err) {
     console.error("Error auto-saving medication template:", err);
@@ -4107,6 +4577,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const eveningList = document.getElementById("evening-meds-list");
     if (eveningList) {
       eveningList.appendChild(createMedRow("evening-med"));
+      saveMedicationsToFirebase();
+    }
+  });
+
+  document.getElementById("add-bedtime-med-btn")?.addEventListener("click", () => {
+    const bedtimeList = document.getElementById("bedtime-meds-list");
+    if (bedtimeList) {
+      bedtimeList.appendChild(createMedRow("bedtime-med"));
       saveMedicationsToFirebase();
     }
   });

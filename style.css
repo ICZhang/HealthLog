@@ -129,7 +129,8 @@ box-sizing: border-box;
     display: flex !important;
 }
 
-.food-row.new-food-highlight {
+.food-row.new-food-highlight,
+.enzyme-row.new-food-highlight {
     background-color: #fafa00 !important;
 }
 
