@@ -1949,6 +1949,95 @@ function renderAveragePanel(view, records) {
   compute();
 }
 
+// Searchable replacement UI for the analysis-view dropdown (the <select> stays as the source of truth)
+(function setupSearchableViewSelect() {
+  const select = document.getElementById("analytics-view-select");
+  if (!select || select.dataset.searchable) return;
+  select.dataset.searchable = "1";
+
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "position: relative; width: 100%;";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.placeholder = "Search analysis views...";
+  input.style.cssText = "width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: 20px; border: 1px solid #2c3e50; background: #fff; font-weight: bold; font-size: 0.95rem; color: #2c3e50; margin: 0;";
+  const list = document.createElement("div");
+  list.style.cssText = "display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; max-height: 70vh; overflow-y: auto; background: #fff; border: 1px solid #2c3e50; border-radius: 8px; z-index: 50; box-shadow: 0 4px 12px rgba(0,0,0,0.15);";
+
+  select.style.display = "none";
+  select.parentNode.insertBefore(wrap, select);
+  wrap.append(input, list, select);
+
+  const options = Array.from(select.options).map(o => ({ value: o.value, label: o.textContent.trim() }));
+  let highlighted = -1;
+  let shown = [];
+
+  const currentLabel = () => options.find(o => o.value === select.value)?.label || "";
+
+  const render = (query) => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = options.filter(o => words.every(w => o.label.toLowerCase().includes(w)));
+    highlighted = shown.length ? 0 : -1;
+    list.innerHTML = "";
+    if (!shown.length) {
+      const none = document.createElement("div");
+      none.textContent = "No matching views";
+      none.style.cssText = "padding: 4px 12px; color: #7f8c8d; font-size: 0.85rem;";
+      list.appendChild(none);
+      return;
+    }
+    shown.forEach((o, i) => {
+      const item = document.createElement("div");
+      item.textContent = o.label;
+      item.dataset.index = i;
+      item.style.cssText = "padding: 3px 12px; cursor: pointer; font-size: 0.85rem; line-height: 1.3; color: #2c3e50;" +
+        (o.value === select.value ? " font-weight: bold;" : "");
+      item.addEventListener("mousedown", (ev) => { ev.preventDefault(); choose(o); });
+      item.addEventListener("mouseenter", () => { highlighted = i; paint(); });
+      list.appendChild(item);
+    });
+    paint();
+  };
+
+  const paint = () => {
+    Array.from(list.children).forEach((el, i) => {
+      el.style.background = i === highlighted ? "#e8f0fe" : "#fff";
+    });
+  };
+
+  const open = (query = "") => { render(query); list.style.display = "block"; };
+  const close = () => { list.style.display = "none"; input.value = currentLabel(); };
+
+  const choose = (o) => {
+    select.value = o.value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    close();
+    input.blur();
+  };
+
+  input.value = currentLabel();
+  input.addEventListener("focus", () => { input.select(); open(""); });
+  input.addEventListener("input", () => open(input.value));
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.style.display === "none") open(input.value);
+      if (!shown.length) return;
+      highlighted = (highlighted + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
+      paint();
+      list.children[highlighted]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (shown[highlighted]) choose(shown[highlighted]);
+    } else if (e.key === "Escape") {
+      close();
+      input.blur();
+    }
+  });
+})();
+
 async function renderAnalyticsChart() {
   const startDate = document.getElementById("analytics-start-date")?.value;
   const endDate = document.getElementById("analytics-end-date")?.value;
