@@ -27,8 +27,25 @@ let unsubscribeLogs = null;
 let isSignUp = false;
 let allPastRecords = [];
 let painChartInstance = null;
+let analyticsRenderId = 0; // newest analytics render; older ones still loading stop when it changes
 window.activeAnalyticsTab = "pain";
 let editingSoupIndex = null;
+
+// Per-account display settings (stored in users/{uid}/logs/app_settings)
+const TEXT_SIZE_SCALE = { small: 0.875, medium: 1, large: 1.2 };
+const THEMES = ["light", "ocean", "green", "dark"];
+const BUTTON_COLORS = ["theme", "blue", "teal", "green", "purple", "pink", "orange", "slate"];
+const DEFAULT_SETTINGS = { textSize: "medium", theme: "light", buttonColor: "theme", sectionOrder: [] };
+const SETTINGS_CACHE_KEY = "healthlog-display-settings";
+let appSettings = { ...DEFAULT_SETTINGS };
+const DEFAULT_SECTION_ORDER = getSectionOrder();
+
+// Last-used display settings, so the page doesn't flash the default theme before sign-in finishes
+try {
+  applySettings(JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY)) || {});
+} catch (err) {
+  console.warn("Could not read cached display settings:", err);
+}
 
 const BM_TYPE_COLORS = {
     "No BM": "#000000", //Black
@@ -59,6 +76,8 @@ const logList = document.getElementById("log-list");
 const openAnalyticsBtn = document.getElementById("open-analytics-btn");
 const closeAnalyticsBtn = document.getElementById("close-analytics-btn");
 const analyticsModal = document.getElementById("analytics-modal");
+const openSettingsBtn = document.getElementById("open-settings-btn");
+const settingsModal = document.getElementById("settings-modal");
 const analyticsMonthInput = document.getElementById("analytics-month");
 
 // Containers
@@ -95,6 +114,19 @@ const savedSoupsList = document.getElementById("saved-soups-list");
 
 document.querySelectorAll("input").forEach(input => input.setAttribute("autocomplete", "off"));
 
+// Makes typed text safe to place in HTML. Without this, a " or < in a name cuts the
+// rest of it off when a log is opened for editing. Works on whole log entries too.
+function escapeHtml(value) {
+  if (typeof value === "string") {
+    return value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  if (Array.isArray(value)) return value.map(escapeHtml);
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, escapeHtml(v)]));
+  }
+  return value;
+}
+
 // Delete Entry Handler
 async function deleteLogRecord(docId) {
   const confirmed = confirm("Are you sure you want to delete this care record? This action cannot be undone.");
@@ -114,28 +146,28 @@ function renderRecordsList(records) {
   logList.innerHTML = "";
 
   if (records.length === 0) {
-    logList.innerHTML = `<li style="color: #888; font-size: 0.9rem;">No matching care records found.</li>`;
+    logList.innerHTML = `<li style="color: var(--text-5); font-size: 0.9rem;">No matching care records found.</li>`;
     return;
   }
 
   records.forEach(({ docId, data }) => {
     const li = document.createElement("li");
-    li.style.cssText = "background: #f9f9f9; border: 1px solid #e0e0e0; border-radius: 6px; padding: 12px; margin-bottom: 10px; list-style: none;";
+    li.style.cssText = "background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 10px; list-style: none;";
     
     li.innerHTML = `
      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: 4px;">
       <strong>📅 ${data.date} at ${formatTo12Hour(data.time)}</strong>
         <div style="display: flex; gap: 4px; flex-shrink: 0;">
           <button type="button" class="view-log-btn" style="width: auto; padding: 3px 6px; font-size: 0.75rem; margin:0; background: #2ecc71;">View</button>
-          <button type="button" class="edit-log-btn" style="width: auto; padding: 3px 6px; font-size: 0.75rem; margin:0; background: #4A90E2;">Edit</button>
+          <button type="button" class="edit-log-btn" style="width: auto; padding: 3px 6px; font-size: 0.75rem; margin:0; background: var(--button);">Edit</button>
           <button type="button" class="delete-log-btn" style="width: auto; padding: 3px 6px; font-size: 0.75rem; margin:0; background: #e74c3c;">Delete</button>
         </div>
       </div>
-      <p style="margin: 6px 0; font-size: 0.9rem; color: #444;">
+      <p style="margin: 6px 0; font-size: 0.9rem; color: var(--text-3);">
         <strong>BMs:</strong> ${data.bowelMovements ? data.bowelMovements.length : 0} logged | 
         <strong>Warm Water:</strong> ${Array.isArray(data.warmWater) ? data.warmWater.length : 0} entries
       </p>
-      ${data.notes ? `<p style="margin: 4px 0; font-size: 0.85rem; color: #666; font-style: italic;">"${data.notes.slice(0, 60)}..."</p>` : ''}
+      ${data.notes ? `<p style="margin: 4px 0; font-size: 0.85rem; color: var(--text-4); font-style: italic;">"${escapeHtml(data.notes.slice(0, 60))}..."</p>` : ''}
     `;
 
     li.querySelector(".view-log-btn").addEventListener("click", () => showViewModal(data));
@@ -210,6 +242,7 @@ document.getElementById("clear-filter-btn")?.addEventListener("click", () => {
 // Toggle Handler
 function handleAuthToggle() {
   isSignUp = !isSignUp;
+  showAuthMessage("");
   document.getElementById("auth-title").textContent = isSignUp ? "Sign Up" : "Sign In";
   document.getElementById("auth-btn").textContent = isSignUp ? "Sign Up" : "Sign In";
   
@@ -218,8 +251,8 @@ function handleAuthToggle() {
   if (forgotBtn) forgotBtn.style.display = isSignUp ? "none" : "inline";
 
   document.getElementById("toggle-wrapper").innerHTML = isSignUp 
-    ? `Already have an account? <span class="toggle-link" id="toggle-auth" style="color: #4A90E2; cursor: pointer; text-decoration: underline;">Sign In</span>`
-    : `Don't have an account? <span class="toggle-link" id="toggle-auth" style="color: #4A90E2; cursor: pointer; text-decoration: underline;">Sign Up</span>`;
+    ? `Already have an account? <span class="toggle-link" id="toggle-auth" style="color: var(--link); cursor: pointer; text-decoration: underline;">Sign In</span>`
+    : `Don't have an account? <span class="toggle-link" id="toggle-auth" style="color: var(--link); cursor: pointer; text-decoration: underline;">Sign Up</span>`;
 }
   
 document.getElementById("toggle-wrapper")?.addEventListener("click", (e) => {
@@ -228,24 +261,41 @@ document.getElementById("toggle-wrapper")?.addEventListener("click", (e) => {
     }
 });
 
+// Message under the sign-in form
+function showAuthMessage(text, isError = true) {
+  const el = document.getElementById("error-msg");
+  el.textContent = text;
+  el.classList.toggle("info", !isError);
+}
+
 // Forgot Password Listener
-document.getElementById("auth-card")?.addEventListener("click", async (e) => {
-  if (e.target && e.target.id === "forgot-password-link") {
-    const emailVal = document.getElementById("email")?.value.trim();
-    const errorMsg = document.getElementById("error-msg");
+document.getElementById("forgot-password-link")?.addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  const emailInput = document.getElementById("email");
+  const email = emailInput.value.trim();
 
-    if (!emailVal) {
-      alert("Please enter your email address in the email field first.");
-      return;
-    }
+  if (!email) {
+    showAuthMessage("Type your email address above, then tap Forgot Password again.");
+    emailInput.focus();
+    return;
+  }
 
-    try {
-      await sendPasswordResetEmail(auth, emailVal);
-      alert(`Password reset email sent to ${emailVal}. \n\nNote: Please check your spam or junk folder if you don't see it in your inbox!`);
-    } catch (err) {
-      console.error("Reset Error:", err);
-      if (errorMsg) errorMsg.textContent = err.message.replace("Firebase: ", "");
-    }
+  button.disabled = true;
+  showAuthMessage("Sending...", false);
+  try {
+    await sendPasswordResetEmail(auth, email);
+    // Firebase reports success even when no account uses this address, so don't promise an email
+    showAuthMessage(`If ${email} has an account, a reset link is on its way. Check your spam folder too. If nothing arrives in a few minutes, make sure this is the email you signed up with.`, false);
+  } catch (err) {
+    console.error("Reset Error:", err);
+    showAuthMessage({
+      "auth/invalid-email": "That email address doesn't look right. Please check it and try again.",
+      "auth/user-not-found": "No account uses that email address. Please check it and try again.",
+      "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
+      "auth/network-request-failed": "Couldn't connect. Please check your internet and try again."
+    }[err.code] || err.message.replace("Firebase: ", ""));
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -257,11 +307,20 @@ onAuthStateChanged(auth, (user) => {
     document.getElementById("dashboard").classList.remove("hidden");
     document.getElementById("auth-card")?.classList.add("hidden");
     
+    loadAppSettings(user);
     resetForm();
     loadPastRecords(user.uid);
   } else {
     currentUser = null;
+    // The next person to sign in on this device shouldn't see this account's settings
+    endReorder();
+    closeSettings();
+    applySettings(DEFAULT_SETTINGS);
+    try { localStorage.removeItem(SETTINGS_CACHE_KEY); } catch (err) { /* storage unavailable */ }
     if (unsubscribeLogs) unsubscribeLogs();
+    allPastRecords = window.allRecords = [];
+    logList.innerHTML = "";
+    clearCustomFoodsAndEnzymes();
     document.getElementById("dashboard").classList.add("hidden");
     document.getElementById("auth-card")?.classList.remove("hidden");
   }
@@ -274,8 +333,8 @@ document.getElementById("logout-btn")?.addEventListener("click", () => {
 
 // Tab Switcher
 tabPastBtn.addEventListener("click", () => {
-  tabPastBtn.style.backgroundColor = "#4A90E2";
-  tabNewBtn.style.backgroundColor = "#888";
+  tabPastBtn.style.backgroundColor = "var(--button)";
+  tabNewBtn.style.backgroundColor = "var(--neutral)";
   sectionPastRecords.classList.remove("hidden");
   sectionNewEntry.classList.add("hidden");
 });
@@ -291,9 +350,8 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const emailVal = document.getElementById("email").value.trim();
   const passwordVal = document.getElementById("password").value;
-  const errorMsg = document.getElementById("error-msg");
   
-  errorMsg.textContent = "";
+  showAuthMessage("");
 
   try {
     if (isSignUp) {
@@ -303,7 +361,7 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
     }
   } catch (err) {
     console.error("Auth Error:", err);
-    errorMsg.textContent = err.message.replace("Firebase: ", "");
+    showAuthMessage(err.message.replace("Firebase: ", ""));
   }
 });
 
@@ -331,9 +389,9 @@ function addWaterRow(data = {}) {
     row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-bottom: 6px; width: 100%;";
     
     row.innerHTML = `
-      <span class="water-label" style="font-size: 0.85rem; font-weight: bold; width: 75px; text-align: left;">1st Cup:</span>
+      <span class="water-label" style="font-size: 0.85rem; font-weight: bold; width: 4.6875rem; text-align: left;">1st Cup:</span>
       <input type="time" class="water-time" value="${data.time || ''}" style="flex: 1; margin: 0; width: 100%; text-align: center;" />
-      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 28px; height: 28px; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
+      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 1.75rem; height: 1.75rem; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
     `;
     
     row.querySelector(".remove-row-btn").addEventListener("click", () => {
@@ -346,13 +404,14 @@ function addWaterRow(data = {}) {
 }
 
 function addHerbalRow(data = {}) {
+  data = escapeHtml(data);
   const row = document.createElement("div");
   row.className = "dynamic-row herbal-row";
   row.style.cssText = "display: flex; gap: 8px; margin-bottom: 6px; align-items: center;";
   
   row.innerHTML = `
     <input type="text" class="herbal-name" placeholder="Medicine Name" value="${data.name || ''}" style="flex: 2; margin: 0;" />
-    <input type="time" class="herbal-time" value="${data.time || ''}" style="width: 130px; margin: 0;" />
+    <input type="time" class="herbal-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0;" />
     <button type="button" class="remove-row-btn" style="background: #e74c3c; width: auto; padding: 4px 8px; font-size: 0.8rem; margin: 0;">X</button>
   `;
   
@@ -361,13 +420,14 @@ function addHerbalRow(data = {}) {
 }
 
 function addEnteragramRow(data = {}) {
+  data = escapeHtml(data);
   const row = document.createElement("div");
   row.className = "dynamic-row enteragram-row";
   row.style.cssText = "display: flex; gap: 8px; margin-bottom: 6px; align-items: center;";
   
   row.innerHTML = `
     <input type="text" class="enteragram-dose" placeholder="Dose (e.g. 1 scoop / 5mg)" value="${data.dose || ''}" style="flex: 1; margin: 0;" />
-    <input type="time" class="enteragram-time" value="${data.time || ''}" style="width: 130px; margin: 0;" />
+    <input type="time" class="enteragram-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0;" />
     <button type="button" class="remove-row-btn" style="background: #e74c3c; width: auto; padding: 4px 8px; font-size: 0.8rem; margin: 0;">X</button>
   `;
   
@@ -376,9 +436,10 @@ function addEnteragramRow(data = {}) {
 }
 
 function addBmRow(data = {}) {
+  data = escapeHtml(data);
   const row = document.createElement("div");
   row.className = "dynamic-row bm-row";
-  row.style.cssText = "border: 1px solid #eee; padding: 8px; border-radius: 6px; margin-bottom: 8px; background: #fafafa;";
+  row.style.cssText = "border: 1px solid var(--border); padding: 8px; border-radius: 6px; margin-bottom: 8px; background: var(--surface-2);";
   
   const groupName = `bm-amt-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
@@ -409,6 +470,7 @@ function addBmRow(data = {}) {
   `;
 
   row.querySelector(".remove-row-btn").addEventListener("click", () => {row.remove(); renderHandwashRows();});
+  row.querySelector(".bm-time").addEventListener("change", renderHandwashRows);
   bmContainer.appendChild(row);
   renderHandwashRows();
 }
@@ -418,7 +480,7 @@ function addTextRow(container, className, placeholder, value = "") {
   row.className = `dynamic-row ${className}`;
   row.style.cssText = "display: flex; gap: 8px; margin-bottom: 6px;";
   row.innerHTML = `
-    <input type="text" class="row-input" placeholder="${placeholder}" value="${value}" style="flex: 1; margin: 0; font-size: 0.85rem;" />
+    <input type="text" class="row-input" placeholder="${placeholder}" value="${escapeHtml(value)}" style="flex: 1; margin: 0; font-size: 0.85rem;" />
     <button type="button" class="remove-row-btn" style="background: #e74c3c; width: auto; padding: 4px 10px; font-size: 0.8rem; margin:0;">X</button>
   `;
 
@@ -436,13 +498,13 @@ function addFormulaRow(data = {}) {
   
     row.innerHTML = `
       <!-- Scoops Input (Stretched) -->
-      <input type="number" class="formula-amount" value="${amountValue}" style="flex: 1; min-width: 0; padding: 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; box-sizing: border-box;" />
+      <input type="number" class="formula-amount" value="${amountValue}" style="flex: 1; min-width: 0; padding: 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 1rem; box-sizing: border-box;" />
   
       <!-- Time Input (Fixed Width to Match Enteragram) -->
-      <input type="time" class="formula-time" value="${timeValue}" style="width: 130px; padding: 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; text-align: center; box-sizing: border-box; flex-shrink: 0;" />
+      <input type="time" class="formula-time" value="${timeValue}" style="width: 8.125rem; padding: 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; text-align: center; box-sizing: border-box; flex-shrink: 0;" />
   
       <!-- Delete Button -->
-      <button type="button" class="remove-row-btn" style="background: #e74c3c; color: white; border: none; border-radius: 4px; width: 28px; height: 28px; font-size: 0.8rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">X</button>
+      <button type="button" class="remove-row-btn" style="background: #e74c3c; color: white; border: none; border-radius: 4px; width: 1.75rem; height: 1.75rem; font-size: 0.8rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">X</button>
     `;
   
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
@@ -450,19 +512,63 @@ function addFormulaRow(data = {}) {
 }
 
 // Event Listeners for Adding Rows
-addBmBtn?.addEventListener("click", () => addBmRow());
-addFormulaBtn?.addEventListener("click", () => addFormulaRow());
+addBmBtn?.addEventListener("click", () => addBmRow({ time: currentTimeValue() }));
+addFormulaBtn?.addEventListener("click", () => addFormulaRow({ time: currentTimeValue() }));
 addActivityBtn?.addEventListener("click", () => addTextRow(activitiesContainer, "activity-row", "Activity Details"));
-addWaterBtn?.addEventListener("click", () => addWaterRow());
-addHerbalBtn?.addEventListener("click", () => addHerbalRow());
-addEnteragramBtn?.addEventListener("click", () => addEnteragramRow());
-addPainBtn?.addEventListener("click", () => addPainRow());
-addMoodBtn?.addEventListener("click", () => addMoodRow());
-addBehaviorBtn?.addEventListener("click", () => addBehaviorRow());
-addCromolynBtn?.addEventListener("click", () => addCromolynRow());
+addWaterBtn?.addEventListener("click", () => addWaterRow({ time: currentTimeValue() }));
+addHerbalBtn?.addEventListener("click", () => addHerbalRow({ time: currentTimeValue() }));
+addEnteragramBtn?.addEventListener("click", () => addEnteragramRow({ time: currentTimeValue() }));
+addPainBtn?.addEventListener("click", () => addPainRow({ time: currentTimeValue() }));
+addMoodBtn?.addEventListener("click", () => addMoodRow({ time: currentTimeValue() }));
+addBehaviorBtn?.addEventListener("click", () => addBehaviorRow({ time: currentTimeValue() }));
+addCromolynBtn?.addEventListener("click", () => addCromolynRow({ time: currentTimeValue() }));
+
+// --- AUTO-FILL CURRENT TIME ---
+function currentTimeValue() {
+  return new Date().toTimeString().slice(0, 5);
+}
+
+// The time field that belongs to the entry containing this element, if it has one
+function getEntryTimeInput(el) {
+  if (el.id === "soup-name-input") return soupTimeInput;
+
+  const medRow = el.closest(".dynamic-med-row");
+  if (medRow) return document.getElementById(`${medRow.dataset.section}s-time`);
+
+  return el.closest(".dynamic-row")?.querySelector('input[type="time"]') || null;
+}
+
+// Only fills an empty time. A recorded time is never replaced, and a time the user
+// deliberately cleared stays empty.
+function fillEntryTime(input) {
+  if (!input || input.value || input.dataset.clearedByUser) return;
+  input.value = currentTimeValue();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function forgetClearedTimes() {
+  logForm.querySelectorAll('input[type="time"]').forEach(input => delete input.dataset.clearedByUser);
+}
+
+function handleEntryEdit(e) {
+  if (e.target.type === "time") {
+    if (e.target.value) delete e.target.dataset.clearedByUser;
+    else e.target.dataset.clearedByUser = "1";
+    return;
+  }
+  fillEntryTime(getEntryTimeInput(e.target));
+}
+
+logForm.addEventListener("input", handleEntryEdit);
+logForm.addEventListener("change", handleEntryEdit);
+logForm.addEventListener("click", (e) => {
+  // Tapping an empty time field starts it at the current time
+  if (e.target.type === "time") fillEntryTime(e.target);
+});
 
 async function resetForm() {
   logForm.reset();
+  forgetClearedTimes();
   editingDocIdInput.value = "";
   saveLogBtn.textContent = "Save Care Log";
   cancelEditBtn.classList.add("hidden");
@@ -477,6 +583,8 @@ async function resetForm() {
 
   loggedSoups = [];
   renderSavedSoups();
+  resetEditState();
+  document.getElementById("sc-floss-other-input").style.display = "none";
 
   const morningList = document.getElementById("morning-meds-list");
   const eveningList = document.getElementById("evening-meds-list");
@@ -626,7 +734,9 @@ function getFormData() {
   document.querySelectorAll(".formula-row").forEach(row => {
     const amountInput = row.querySelector(".formula-amount");
     const timeInput = row.querySelector(".formula-time");
-    if (amountInput || timeInput) {
+    // Without a time, a row is just the untouched default and wasn't taken. Rows that were
+    // already saved that way in an older log are kept, so editing never removes them.
+    if (timeInput?.value || (row.dataset.saved && amountInput?.value)) {
       formulaEntries.push({
         amount: amountInput ? Number(amountInput.value) : 12,
         time: timeInput ? timeInput.value : ""
@@ -811,6 +921,8 @@ logForm.addEventListener("submit", async (e) => {
 
 // Populate Form for Editing
 function populateFormForEdit(id, data) {
+  medLoadNumber++; // drop default meds that are still loading
+  forgetClearedTimes();
   editingDocIdInput.value = id;
   saveLogBtn.textContent = "Update Care Log";
   cancelEditBtn.classList.remove("hidden");
@@ -827,7 +939,7 @@ function populateFormForEdit(id, data) {
 
   waterContainer.innerHTML = "";
   if (Array.isArray(data.warmWater) && data.warmWater.length > 0) {
-    data.warmWater.forEach(w => addWaterRow(w));
+    data.warmWater.forEach(w => addWaterRow(typeof w === "string" ? { time: w } : w));
   } else {
     addWaterRow();
   }
@@ -850,7 +962,7 @@ function populateFormForEdit(id, data) {
   if (Array.isArray(data.cromolynMeds) && data.cromolynMeds.length > 0) {
     data.cromolynMeds.forEach(m => addCromolynRow(m));
   } else {
-    addCromolynRow();
+    addCromolynRow({ name: "" });
   }
 
   formulaContainer.innerHTML = "";
@@ -861,14 +973,18 @@ function populateFormForEdit(id, data) {
       } else {
         addFormulaRow({ amount: f, time: "" });
       }
+      formulaContainer.lastElementChild.dataset.saved = "1";
     });
   } else {
-    addFormulaRow();
+    addFormulaRow({ amount: "" }); // blank, so the default scoops aren't added to an old log
   }
 
   activitiesContainer.innerHTML = "";
   if (data.activities && data.activities.length > 0) {
-    data.activities.forEach(a => addTextRow(activitiesContainer, "activity-row", "Activity Details", a));
+    data.activities.forEach(a => {
+      const text = typeof a === "object" && a ? [a.name, a.time && `(${formatTo12Hour(a.time)})`].filter(Boolean).join(" ") : a;
+      addTextRow(activitiesContainer, "activity-row", "Activity Details", text);
+    });
   } else {
     addTextRow(activitiesContainer, "activity-row", "Activity Details");
   }
@@ -894,15 +1010,14 @@ function populateFormForEdit(id, data) {
     addBehaviorRow();
   }
 
-  if (data.enzymes) {
-    document.getElementById("enzyme-no-fenol").checked = !!data.enzymes.noFenol?.checked;
-    document.getElementById("enzyme-no-fenol-notes").value = data.enzymes.noFenol?.notes || "";
-    document.getElementById("enzyme-carb-dgts").checked = !!data.enzymes.carbDgts?.checked;
-    document.getElementById("enzyme-carb-dgts-notes").value = data.enzymes.carbDgts?.notes || "";
-    document.getElementById("enzyme-chew").checked = !!data.enzymes.chew?.checked;
-    document.getElementById("enzyme-chew-notes").value = data.enzymes.chew?.notes || "";
-  }
-  applyCustomEnzymeValues(data.enzymes || {});
+  const enzymes = data.enzymes || {};
+  document.getElementById("enzyme-no-fenol").checked = !!enzymes.noFenol?.checked;
+  document.getElementById("enzyme-no-fenol-notes").value = enzymes.noFenol?.notes || "";
+  document.getElementById("enzyme-carb-dgts").checked = !!enzymes.carbDgts?.checked;
+  document.getElementById("enzyme-carb-dgts-notes").value = enzymes.carbDgts?.notes || "";
+  document.getElementById("enzyme-chew").checked = !!enzymes.chew?.checked;
+  document.getElementById("enzyme-chew-notes").value = enzymes.chew?.notes || "";
+  applyCustomEnzymeValues(enzymes);
 
   // Populate Morning Meds
   const morningList = document.getElementById("morning-meds-list");
@@ -943,13 +1058,9 @@ function populateFormForEdit(id, data) {
     }
   }
 
-  // 1. Reset existing food grid checkboxes and amount inputs
-  document.querySelectorAll("#foods-grid .food-row").forEach(row => {
-    const checkbox = row.querySelector("input[type='checkbox']");
-    const amountInput = row.querySelector("input[name='food-amount'], input[type='text'], input[type='number']");
-    if (checkbox) checkbox.checked = false;
-    if (amountInput) amountInput.value = "";
-  });
+  // 1. Reset the food grid and any soup that was being typed or edited
+  clearGridSelection();
+  resetEditState();
 
   // 2. Populate standalone foods / foodData array if saved in this log
   const foodsToPopulate = data.foodData || data.foods;
@@ -984,7 +1095,7 @@ function populateFormForEdit(id, data) {
       } else {
         // If the food row does not exist in the DOM, create and append it with unit
         if (gridContainer && typeof createFoodRowElement === "function") {
-          const newRow = createFoodRowElement(foodName, foodUnit, rawAmount, isChecked, false);
+          const newRow = createFoodRowElement(foodName, foodUnit, rawAmount, isChecked, !!food.isHighlighted);
           gridContainer.appendChild(newRow);
         }
       }
@@ -1012,46 +1123,42 @@ function populateFormForEdit(id, data) {
   renderSavedSoups();
 
   // Populate Self-Care Section
-  if (data.selfCare) {
-    document.getElementById("sc-brush-morning").checked = !!data.selfCare.brushTeeth?.morning;
-    document.getElementById("sc-brush-evening").checked = !!data.selfCare.brushTeeth?.evening;
+  const selfCare = data.selfCare || {};
+  document.getElementById("sc-brush-morning").checked = !!selfCare.brushTeeth?.morning;
+  document.getElementById("sc-brush-evening").checked = !!selfCare.brushTeeth?.evening;
 
-    // Handle Floss Teeth dropdown & "Other" text box
-    const flossVal = data.selfCare.flossTeeth || "";
-    const flossSelectEl = document.getElementById("sc-floss-select");
-    const flossOtherEl = document.getElementById("sc-floss-other-input");
+  // Handle Floss Teeth dropdown & "Other" text box
+  const flossVal = selfCare.flossTeeth || "";
+  const flossSelectEl = document.getElementById("sc-floss-select");
+  const flossOtherEl = document.getElementById("sc-floss-other-input");
 
-    if (flossSelectEl && flossOtherEl) {
-      const standardOptions = ["Morning", "After Breakfast", "After Lunch", "Afternoon", "After Dinner", "Evening"];
-      
-      if (standardOptions.includes(flossVal)) {
-        flossSelectEl.value = flossVal;
-        flossOtherEl.style.display = "none";
-        flossOtherEl.value = "";
-      } else if (flossVal) {
-        flossSelectEl.value = "Other";
-        flossOtherEl.style.display = "inline-block";
-        flossOtherEl.value = flossVal;
-      } else {
-        flossSelectEl.value = "";
-        flossOtherEl.style.display = "none";
-        flossOtherEl.value = "";
-      }
-    }
-
-    document.getElementById("sc-walk-minutes").value = data.selfCare.walkMinutes || "";
-    document.getElementById("sc-sleep-hours").value = data.selfCare.sleepHours || "";
-  
-    renderHandwashRows();
-    if (Array.isArray(data.selfCare.washHandsAfterBm)) {
-      data.selfCare.washHandsAfterBm.forEach((val, index) => {
-        if (val) {
-          const radio = document.querySelector(`input[name="handwash_bm_${index}"][value="${val}"]`);
-          if (radio) radio.checked = true;
-        }
-      });
+  if (flossSelectEl && flossOtherEl) {
+    const standardOptions = ["Morning", "After Breakfast", "After Lunch", "Afternoon", "After Dinner", "Evening"];
+    
+    if (standardOptions.includes(flossVal)) {
+      flossSelectEl.value = flossVal;
+      flossOtherEl.style.display = "none";
+      flossOtherEl.value = "";
+    } else if (flossVal) {
+      flossSelectEl.value = "Other";
+      flossOtherEl.style.display = "inline-block";
+      flossOtherEl.value = flossVal;
+    } else {
+      flossSelectEl.value = "";
+      flossOtherEl.style.display = "none";
+      flossOtherEl.value = "";
     }
   }
+
+  document.getElementById("sc-walk-minutes").value = selfCare.walkMinutes || "";
+  document.getElementById("sc-sleep-hours").value = selfCare.sleepHours || "";
+
+  if (Array.isArray(selfCare.washHandsAfterBm)) {
+    document.querySelectorAll(".bm-row").forEach((row, index) => {
+      row.dataset.handwash = selfCare.washHandsAfterBm[index] || "";
+    });
+  }
+  renderHandwashRows();
 
   const specialInstructionsEl = document.getElementById("special-instructions-input");
   const dayNotesEl = document.getElementById("day-notes");
@@ -1076,8 +1183,8 @@ function addPainRow(data = {}) {
         <option value="Minor Pain" ${data.level === 'Minor Pain' ? 'selected' : ''}>Minor pain</option>
         <option value="Severe Pain" ${data.level === 'Severe Pain' ? 'selected' : ''}>Severe pain</option>
         </select>
-        <input type="time" class="pain-time" value="${data.time || ''}" style="width: 130px; margin: 0; text-align: center;" />
-        <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 28px; height: 28px; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
+        <input type="time" class="pain-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0; text-align: center;" />
+        <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 1.75rem; height: 1.75rem; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
     `;
 
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
@@ -1098,8 +1205,8 @@ function addMoodRow(data = {}) {
         <option value="Yellow Zone" ${data.zone === 'Yellow Zone' ? 'selected' : ''}>🟡 Yellow Zone</option>
         <option value="Red Zone" ${data.zone === 'Red Zone' ? 'selected' : ''}>🔴 Red Zone</option>
       </select>
-      <input type="time" class="mood-time" value="${data.time || ''}" style="width: 130px; margin: 0; text-align: center;" />
-      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 28px; height: 28px; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
+      <input type="time" class="mood-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0; text-align: center;" />
+      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 1.75rem; height: 1.75rem; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
     `;
     
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
@@ -1108,6 +1215,7 @@ function addMoodRow(data = {}) {
 
 // Behavior Row Generator
 function addBehaviorRow(data = {}) {
+    data = escapeHtml(data);
     const row = document.createElement("div");
     row.className = "dynamic-row behavior-row";
     row.style.cssText = "display: flex; gap: 8px; margin-bottom: 6px; align-items: center;";
@@ -1120,7 +1228,7 @@ function addBehaviorRow(data = {}) {
       <div class="behavior-input-wrapper" style="flex: 2; display: flex; gap: 4px;">
         ${isCustom ? `
           <input type="text" class="behavior-custom" placeholder="Specify behavior..." value="${data.type}" style="flex: 1; margin: 0;" />
-          <button type="button" class="reset-dropdown-btn" title="Back to dropdown" style="width: 28px; padding: 0; background: #888;">↺</button>
+          <button type="button" class="reset-dropdown-btn" title="Back to dropdown" style="width: 1.75rem; padding: 0; background: var(--neutral);">↺</button>
         ` : `
           <select class="behavior-type" style="width: 100%; margin: 0;">
             <option value="">-- Select Behavior --</option>
@@ -1131,8 +1239,8 @@ function addBehaviorRow(data = {}) {
           </select>
         `}
       </div>
-      <input type="time" class="behavior-time" value="${data.time || ''}" style="width: 130px; margin: 0; text-align: center;" />
-      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 28px; height: 28px; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
+      <input type="time" class="behavior-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0; text-align: center;" />
+      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 1.75rem; height: 1.75rem; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
     `;
   
     const wrapper = row.querySelector(".behavior-input-wrapper");
@@ -1142,7 +1250,7 @@ function addBehaviorRow(data = {}) {
       if (e.target.classList.contains("behavior-type") && e.target.value === "Other") {
         wrapper.innerHTML = `
           <input type="text" class="behavior-custom" placeholder="Specify behavior..." style="flex: 1; margin: 0;" />
-          <button type="button" class="reset-dropdown-btn" title="Back to dropdown" style="width: 28px; padding: 0; background: #888;">↺</button>
+          <button type="button" class="reset-dropdown-btn" title="Back to dropdown" style="width: 1.75rem; padding: 0; background: var(--neutral);">↺</button>
         `;
         wrapper.querySelector(".behavior-custom").focus();
       }
@@ -1168,14 +1276,15 @@ function addBehaviorRow(data = {}) {
 }
 
 function addCromolynRow(data = {}) {
+    data = escapeHtml(data);
     const row = document.createElement("div");
     row.className = "dynamic-row cromolyn-row";
     row.style.cssText = "display: flex; gap: 8px; margin-bottom: 6px; align-items: center;";
   
     row.innerHTML = `
-      <input type="text" class="cromolyn-name" placeholder="Medicine Name" value="${data.name || 'Cromolyn'}" style="flex: 1; margin: 0;" />
-      <input type="time" class="cromolyn-time" value="${data.time || ''}" style="width: 130px; margin: 0; text-align: center;" />
-      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 28px; height: 28px; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
+      <input type="text" class="cromolyn-name" placeholder="Medicine Name" value="${data.name ?? 'Cromolyn'}" style="flex: 1; margin: 0;" />
+      <input type="time" class="cromolyn-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0; text-align: center;" />
+      <button type="button" class="remove-row-btn" style="background: #e74c3c; width: 1.75rem; height: 1.75rem; padding: 0; font-size: 0.8rem; margin: 0; display: flex; align-items: center; justify-content: center;">X</button>
     `;
   
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
@@ -1195,6 +1304,7 @@ function formatTo12Hour(time24) {
 
 // Render read-only record details
 function showViewModal(data) {
+  data = escapeHtml(data);
   const modal = document.getElementById("view-modal");
   const modalBody = document.getElementById("view-modal-body");
 
@@ -1219,7 +1329,7 @@ function showViewModal(data) {
       return `<li>${nameStr}${doseStr}${statusBadge}${notesStr}</li>`;
     }).join('');
   
-    return `${timeStr ? `<div style="margin-bottom: 4px; font-size: 0.85rem; color: #666;">${timeStr}</div>` : ''}${items}`;
+    return `${timeStr ? `<div style="margin-bottom: 4px; font-size: 0.85rem; color: var(--text-4);">${timeStr}</div>` : ''}${items}`;
   };
 
   // Calculate total formula scoops dynamically
@@ -1268,15 +1378,15 @@ function showViewModal(data) {
     <div style="padding-top: 15px; margin-bottom: 12px; text-align: left;">
         <br>
         <br>
-        <h3 style="margin: 0; color: #2c3e50; font-size: 1.3rem;">📅 Care Log Summary</h3>
-        <p style="margin: 6px 0 0 0; color: #555; font-size: 0.95rem; font-weight: bold;">
-            Date: <span style="font-weight: normal; color: #333;">${data.date || 'N/A'}</span>
+        <h3 style="margin: 0; color: var(--heading); font-size: 1.3rem;">📅 Care Log Summary</h3>
+        <p style="margin: 6px 0 0 0; color: var(--text-3); font-size: 0.95rem; font-weight: bold;">
+            Date: <span style="font-weight: normal; color: var(--text-2);">${data.date || 'N/A'}</span>
         </p>
-        <p style="margin: 2px 0 0 0; color: #555; font-size: 0.9rem;">
-            Log Entry Time: <span style="font-weight: normal; color: #333;">${formatTo12Hour(data.time)}</span>
+        <p style="margin: 2px 0 0 0; color: var(--text-3); font-size: 0.9rem;">
+            Log Entry Time: <span style="font-weight: normal; color: var(--text-2);">${formatTo12Hour(data.time)}</span>
         </p>
     </div>
-    <hr style="border: 0; border-top: 1px solid #eee; margin: 10px 0 15px 0;" />
+    <hr style="border: 0; border-top: 1px solid var(--border); margin: 10px 0 15px 0;" />
 
     <p><strong>Bowel Movements:</strong></p>
     <ul>
@@ -1367,7 +1477,7 @@ function showViewModal(data) {
               }).join('');
               ingredientsMarkup = `<ul style="margin: 2px 0 6px 0;">${items}</ul>`;
             } else {
-              ingredientsMarkup = '<div style="margin-left: 15px; color: #777;">No ingredients listed</div>';
+              ingredientsMarkup = '<div style="margin-left: 15px; color: var(--text-4);">No ingredients listed</div>';
             }
 
             return `<li><strong>${s.name}</strong>${createdTimeStr}${consumedTimeStr}${ingredientsMarkup}</li>`;
@@ -1375,6 +1485,12 @@ function showViewModal(data) {
         : '<li>None recorded</li>'
       }
     </ul>
+
+    ${Array.isArray(data.foods) && data.foods.length ? `
+      <p><strong>Other Foods:</strong></p>
+      <ul>
+        ${data.foods.map(f => `<li>${(f.name || "Food").replace(/_/g, " ")}${f.amount ? ` - ${f.amount} ${f.unit || ""}` : ""}</li>`).join("")}
+      </ul>` : ""}
 
     <p><strong>Self-Care:</strong></p>
     <ul style="margin: 4px 0; padding-left: 20px;">
@@ -1415,7 +1531,7 @@ function showViewModal(data) {
   
     <p><strong>Day Summary:</strong> ${data.daySummary || 'N/A'}</p>
     <p style="margin-bottom: 4px;"><strong>Notes:</strong></p>
-    <div style="white-space: pre-line; margin: 0; color: #333;">${(data.notes || 'No extra notes.').trim()}</div>
+    <div style="white-space: pre-line; margin: 0; color: var(--text-2);">${(data.notes || 'No extra notes.').trim()}</div>
 
     <p><strong>Special Instructions:</strong> ${data.specialInstructions || 'None recorded.'}</p>
   `;
@@ -1453,12 +1569,261 @@ analyticsMonthInput?.addEventListener("change", () => {
 });
 
 function setActiveTab(activeBtn) {
-    [tabNewBtn, tabPastBtn, openAnalyticsBtn].forEach(btn => {
+    [tabNewBtn, tabPastBtn, openAnalyticsBtn, openSettingsBtn].forEach(btn => {
         if (btn) {
-            btn.style.backgroundColor = (btn === activeBtn) ? "#4A90E2" : "#888";
+            btn.style.backgroundColor = (btn === activeBtn) ? "var(--button)" : "var(--neutral)";
         }
     });
 }
+
+// --- SETTINGS ---
+function getSectionOrder() {
+  return Array.from(document.querySelectorAll("#log-form .log-section")).map(s => s.dataset.section);
+}
+
+// Put sections in the given order. Sections missing from a saved order (e.g. added in a
+// later version) keep their default position relative to the section before them.
+function applySectionOrder(order) {
+  const saved = Array.isArray(order) ? order : [];
+  const result = saved.filter((id, i) => DEFAULT_SECTION_ORDER.includes(id) && saved.indexOf(id) === i);
+  DEFAULT_SECTION_ORDER.forEach((id, i) => {
+    if (result.includes(id)) return;
+    const prev = i > 0 ? result.indexOf(DEFAULT_SECTION_ORDER[i - 1]) : -1;
+    result.splice(prev + 1, 0, id);
+  });
+
+  if (result.join() === getSectionOrder().join()) return;
+  const form = document.getElementById("log-form");
+  const end = document.getElementById("save-log-btn");
+  result.forEach(id => form.insertBefore(form.querySelector(`.log-section[data-section="${id}"]`), end));
+}
+
+// Larger text on a narrow screen needs the wrapped layout. The cutoff is in "text widths",
+// so it works out to about 366px at Medium and 440px at Large.
+function updateCompactLayout() {
+  const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  // clientWidth, not innerWidth: phones report a larger innerWidth when content overflows
+  document.documentElement.classList.toggle("compact", document.documentElement.clientWidth / rootFontSize < 22.9);
+}
+window.addEventListener("resize", updateCompactLayout);
+
+function applySettings(settings) {
+  appSettings = {
+    textSize: TEXT_SIZE_SCALE[settings.textSize] ? settings.textSize : DEFAULT_SETTINGS.textSize,
+    theme: THEMES.includes(settings.theme) ? settings.theme : DEFAULT_SETTINGS.theme,
+    buttonColor: BUTTON_COLORS.includes(settings.buttonColor) ? settings.buttonColor : DEFAULT_SETTINGS.buttonColor,
+    sectionOrder: Array.isArray(settings.sectionOrder) ? settings.sectionOrder : []
+  };
+
+  const root = document.documentElement;
+  root.dataset.textSize = appSettings.textSize;
+  root.dataset.theme = appSettings.theme;
+  root.dataset.buttonColor = appSettings.buttonColor;
+  updateCompactLayout();
+
+  // Don't move sections while the user is in the middle of dragging them
+  if (!document.body.classList.contains("reordering")) applySectionOrder(appSettings.sectionOrder);
+
+  document.querySelectorAll(".setting-option").forEach(btn => {
+    btn.setAttribute("aria-pressed", String(appSettings[btn.dataset.setting] === btn.dataset.value));
+  });
+
+  const css = getComputedStyle(root);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", css.getPropertyValue("--accent").trim());
+
+  // Charts are drawn on a canvas, so they need the colors and size passed in
+  if (window.Chart) {
+    Chart.defaults.color = css.getPropertyValue("--text-4").trim();
+    Chart.defaults.borderColor = css.getPropertyValue("--border").trim();
+    Chart.defaults.font.size = Math.round(12 * TEXT_SIZE_SCALE[appSettings.textSize]);
+  }
+}
+
+function cacheSettings() {
+  try {
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(appSettings));
+  } catch (err) {
+    console.warn("Could not cache display settings:", err);
+  }
+}
+
+async function loadAppSettings(user) {
+  try {
+    const snap = await getDoc(doc(db, "users", user.uid, "logs", "app_settings"));
+    if (currentUser?.uid !== user.uid) return; // signed out or switched accounts meanwhile
+    applySettings(snap.exists() ? snap.data() : {});
+    cacheSettings();
+    if (allPastRecords.length) renderAnalyticsChart();
+  } catch (err) {
+    console.error("Error loading settings:", err);
+  }
+}
+
+// Saves only the changed setting, so the others are never overwritten
+async function saveAppSetting(change) {
+  if (!currentUser) return false;
+  applySettings({ ...appSettings, ...change });
+  cacheSettings();
+  try {
+    await setDoc(doc(db, "users", currentUser.uid, "logs", "app_settings"), change, { merge: true });
+    return true;
+  } catch (err) {
+    console.error("Error saving settings:", err);
+    return false;
+  }
+}
+
+function setSettingsStatus(message, isError = false) {
+  const status = document.getElementById("settings-status");
+  status.textContent = message;
+  status.classList.toggle("error", isError);
+}
+
+function closeSettings() {
+  if (settingsModal.classList.contains("hidden")) return;
+  settingsModal.classList.add("hidden");
+  setActiveTab(sectionPastRecords.classList.contains("hidden") ? tabNewBtn : tabPastBtn);
+}
+
+openSettingsBtn?.addEventListener("click", () => {
+  setActiveTab(openSettingsBtn);
+  setSettingsStatus("");
+  settingsModal.classList.remove("hidden");
+});
+document.getElementById("close-settings-btn")?.addEventListener("click", closeSettings);
+settingsModal?.addEventListener("click", (e) => {
+  if (e.target === settingsModal) closeSettings();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeSettings();
+});
+
+document.querySelectorAll(".setting-option").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    setSettingsStatus("Saving...");
+    const saved = await saveAppSetting({ [btn.dataset.setting]: btn.dataset.value });
+    setSettingsStatus(saved ? "Saved to your account." : "Couldn't save to your account. Please try again.", !saved);
+  });
+});
+
+// --- REORDER SECTIONS ---
+let orderBeforeEdit = [];
+
+document.querySelectorAll("#log-form .log-section").forEach(section => {
+  const row = document.createElement("div");
+  row.className = "reorder-row";
+  const title = document.createElement("span");
+  title.textContent = section.dataset.title;
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.className = "reorder-handle";
+  handle.textContent = "☰";
+  handle.setAttribute("aria-label", `Move ${section.dataset.title}`);
+  row.append(title, handle);
+  section.prepend(row);
+
+  row.addEventListener("pointerdown", (e) => {
+    // On touch screens only the handle drags, so swiping elsewhere still scrolls
+    if (e.button !== 0 || (e.pointerType === "touch" && !handle.contains(e.target))) return;
+    e.preventDefault();
+    handle.focus({ preventScroll: true });
+    startSectionDrag(section, e);
+  });
+
+  handle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const other = adjacentSection(section, e.key === "ArrowUp" ? -1 : 1);
+    if (!other) return;
+    if (e.key === "ArrowUp") section.after(other);
+    else section.before(other);
+    section.scrollIntoView({ block: "nearest" });
+  });
+});
+
+function adjacentSection(section, direction) {
+  const other = direction < 0 ? section.previousElementSibling : section.nextElementSibling;
+  return other?.classList.contains("log-section") ? other : null;
+}
+
+// The neighbours move around the dragged section, which itself stays put in the page,
+// so the browser never loses track of the finger or mouse holding it.
+function startSectionDrag(section, startEvent) {
+  const pointerId = startEvent.pointerId;
+  let pointerY = startEvent.clientY;
+  let frame = null;
+  section.classList.add("dragging");
+
+  const reposition = () => {
+    let other;
+    while ((other = adjacentSection(section, -1))) {
+      const box = other.getBoundingClientRect();
+      if (pointerY >= box.top + box.height / 2) break;
+      section.after(other);
+    }
+    while ((other = adjacentSection(section, 1))) {
+      const box = other.getBoundingClientRect();
+      if (pointerY <= box.top + box.height / 2) break;
+      section.before(other);
+    }
+  };
+
+  // Scroll while held near the top or bottom of the screen
+  const tick = () => {
+    const topEdge = document.getElementById("reorder-bar").getBoundingClientRect().bottom + 40;
+    const bottomEdge = window.innerHeight - 60;
+    if (pointerY < topEdge) window.scrollBy(0, -8);
+    else if (pointerY > bottomEdge) window.scrollBy(0, 8);
+    reposition();
+    frame = requestAnimationFrame(tick);
+  };
+
+  const onMove = (e) => {
+    if (e.pointerId !== pointerId) return;
+    pointerY = e.clientY;
+    reposition();
+  };
+  const onEnd = (e) => {
+    if (e.pointerId !== pointerId) return;
+    cancelAnimationFrame(frame);
+    section.classList.remove("dragging");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onEnd);
+    window.removeEventListener("pointercancel", onEnd);
+  };
+
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onEnd);
+  window.addEventListener("pointercancel", onEnd);
+  frame = requestAnimationFrame(tick);
+}
+
+function endReorder() {
+  document.body.classList.remove("reordering");
+}
+
+document.getElementById("start-reorder-btn")?.addEventListener("click", () => {
+  closeSettings();
+  tabNewBtn.click();
+  orderBeforeEdit = getSectionOrder();
+  document.body.classList.add("reordering");
+  window.scrollTo(0, 0);
+});
+
+document.getElementById("cancel-order-btn")?.addEventListener("click", () => {
+  endReorder();
+  applySectionOrder(orderBeforeEdit);
+  window.scrollTo(0, 0);
+});
+
+document.getElementById("save-order-btn")?.addEventListener("click", async () => {
+  const sectionOrder = getSectionOrder();
+  endReorder();
+  window.scrollTo(0, 0);
+  if (!(await saveAppSetting({ sectionOrder }))) {
+    alert("Couldn't save the section order to your account. Please try again.");
+  }
+});
 
 // New Entry Tab
 tabNewBtn?.addEventListener("click", () => {
@@ -1629,16 +1994,16 @@ function renderPainCalendar(startDate, endDate, records) {
         btn.style.padding = "4px 10px";
         btn.style.fontSize = "0.8rem";
         btn.style.borderRadius = "4px";
-        btn.style.border = "1px solid #ccc";
+        btn.style.border = "1px solid var(--border-strong)";
         btn.style.cursor = "pointer";
 
         if (mKey === window.activeCalendarMonth) {
-          btn.style.backgroundColor = "#2c3e50";
+          btn.style.backgroundColor = "var(--nav-button)";
           btn.style.color = "#ffffff";
           btn.style.fontWeight = "bold";
         } else {
-          btn.style.backgroundColor = "#ffffff";
-          btn.style.color = "#333333";
+          btn.style.backgroundColor = "var(--surface)";
+          btn.style.color = "var(--text-2)";
         }
 
         btn.addEventListener("click", () => {
@@ -1730,11 +2095,11 @@ function renderPainCalendar(startDate, endDate, records) {
     const entries = datePainMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.border = "1px solid #e0e0e0";
+    cell.style.border = "1px solid var(--border)";
     cell.style.borderRadius = "4px";
     cell.style.padding = "4px 2px";
     cell.style.minHeight = "55px";
-    cell.style.backgroundColor = "#ffffff";
+    cell.style.backgroundColor = "var(--surface)";
     cell.style.display = "flex";
     cell.style.flexDirection = "column";
     cell.style.alignItems = "center";
@@ -1759,7 +2124,7 @@ function renderPainCalendar(startDate, endDate, records) {
       badge.style.color = entry.color === "#f1c40f" ? "#333" : "#fff";
       badge.style.borderRadius = "3px";
       badge.style.padding = "1px 3px";
-      badge.style.fontSize = "0.65rem";
+      badge.style.fontSize = "max(10px, 0.65rem)";
       badge.style.fontWeight = "600";
       badge.style.whiteSpace = "nowrap";
       badge.innerText = entry.time ? entry.time : entry.label;
@@ -1818,10 +2183,10 @@ function getAllDailyTotals(view, records) {
       if (total > 0) by[date] = (by[date] || 0) + total;
     } else if (view === "walk") {
       const v = parseFloat(d.selfCare?.walkMinutes || 0);
-      if (v > 0) by[date] = v;
+      if (v > 0) by[date] = (by[date] || 0) + v;
     } else if (view === "sleep") {
       const v = parseFloat(d.selfCare?.sleepHours || 0);
-      if (v > 0) by[date] = v;
+      if (v > 0) by[date] = (by[date] || 0) + v;
     }
   });
   return by;
@@ -1857,15 +2222,15 @@ function renderAveragePanel(view, records) {
   panel.innerHTML = `
     <h4 style="margin: 0 0 10px 0; text-align: center;">Average Daily ${info.label}</h4>
     <div style="display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-      <select id="avg-mode" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;">
+      <select id="avg-mode" style="padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 4px;">
         <option value="month">Entire month</option>
         <option value="range">Date range</option>
       </select>
-      <span id="avg-month-wrap"><input type="month" id="avg-month" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" /></span>
+      <span id="avg-month-wrap"><input type="month" id="avg-month" style="padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 4px;" /></span>
       <span id="avg-range-wrap" style="display: none; align-items: center; gap: 6px;">
-        <input type="date" id="avg-start" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" />
+        <input type="date" id="avg-start" style="padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 4px;" />
         <span>to</span>
-        <input type="date" id="avg-end" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px;" />
+        <input type="date" id="avg-end" style="padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 4px;" />
       </span>
     </div>
     <div id="avg-result" style="text-align: center; font-size: 0.95rem;"></div>
@@ -1885,7 +2250,7 @@ function renderAveragePanel(view, records) {
   startEl.value = st.start;
   endEl.value = st.end;
 
-  const showError = msg => { resultEl.innerHTML = `<span style="color: #c0392b;">${msg}</span>`; };
+  const showError = msg => { resultEl.innerHTML = `<span style="color: var(--danger-text);">${msg}</span>`; };
 
   const compute = () => {
     st.mode = modeEl.value;
@@ -1924,9 +2289,9 @@ function renderAveragePanel(view, records) {
     const avg = Math.round((total / dayCount) * 100) / 100;
 
     resultEl.innerHTML = `
-      <div style="font-size: 1.4rem; font-weight: bold; color: #2c3e50;">${avg} ${info.unit}/day</div>
-      <div style="color: #555; margin-top: 4px;">${formatAvgDate(s)} – ${formatAvgDate(e)} · averaged over ${dayCount} day${dayCount === 1 ? "" : "s"} (${inRange.length} with entries)</div>
-      ${notes.map(n => `<div style="color: #7f8c8d; font-size: 0.8rem; margin-top: 4px;">${n}</div>`).join("")}
+      <div style="font-size: 1.4rem; font-weight: bold; color: var(--heading);">${avg} ${info.unit}/day</div>
+      <div style="color: var(--text-3); margin-top: 4px;">${formatAvgDate(s)} – ${formatAvgDate(e)} · averaged over ${dayCount} day${dayCount === 1 ? "" : "s"} (${inRange.length} with entries)</div>
+      ${notes.map(n => `<div style="color: var(--text-5); font-size: 0.8rem; margin-top: 4px;">${n}</div>`).join("")}
     `;
   };
 
@@ -1961,9 +2326,9 @@ function renderAveragePanel(view, records) {
   input.type = "text";
   input.autocomplete = "off";
   input.placeholder = "Search analysis views...";
-  input.style.cssText = "width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: 20px; border: 1px solid #2c3e50; background: #fff; font-weight: bold; font-size: 0.95rem; color: #2c3e50; margin: 0;";
+  input.style.cssText = "width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: 20px; border: 1px solid var(--accent-strong); background: var(--surface); font-weight: bold; font-size: 0.95rem; color: var(--heading); margin: 0;";
   const list = document.createElement("div");
-  list.style.cssText = "display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; max-height: 70vh; overflow-y: auto; background: #fff; border: 1px solid #2c3e50; border-radius: 8px; z-index: 50; box-shadow: 0 4px 12px rgba(0,0,0,0.15);";
+  list.style.cssText = "display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; max-height: 70vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--accent-strong); border-radius: 8px; z-index: 50; box-shadow: 0 4px 12px rgba(0,0,0,0.15);";
 
   select.style.display = "none";
   select.parentNode.insertBefore(wrap, select);
@@ -1983,7 +2348,7 @@ function renderAveragePanel(view, records) {
     if (!shown.length) {
       const none = document.createElement("div");
       none.textContent = "No matching views";
-      none.style.cssText = "padding: 4px 12px; color: #7f8c8d; font-size: 0.85rem;";
+      none.style.cssText = "padding: 4px 12px; color: var(--text-5); font-size: 0.85rem;";
       list.appendChild(none);
       return;
     }
@@ -1991,7 +2356,7 @@ function renderAveragePanel(view, records) {
       const item = document.createElement("div");
       item.textContent = o.label;
       item.dataset.index = i;
-      item.style.cssText = "padding: 3px 12px; cursor: pointer; font-size: 0.85rem; line-height: 1.3; color: #2c3e50;" +
+      item.style.cssText = "padding: 3px 12px; cursor: pointer; font-size: 0.85rem; line-height: 1.3; color: var(--heading);" +
         (o.value === select.value ? " font-weight: bold;" : "");
       item.addEventListener("mousedown", (ev) => { ev.preventDefault(); choose(o); });
       item.addEventListener("mouseenter", () => { highlighted = i; paint(); });
@@ -2002,7 +2367,7 @@ function renderAveragePanel(view, records) {
 
   const paint = () => {
     Array.from(list.children).forEach((el, i) => {
-      el.style.background = i === highlighted ? "#e8f0fe" : "#fff";
+      el.style.background = i === highlighted ? "var(--hover)" : "var(--surface)";
     });
   };
 
@@ -2039,8 +2404,12 @@ function renderAveragePanel(view, records) {
 })();
 
 async function renderAnalyticsChart() {
-  const startDate = document.getElementById("analytics-start-date")?.value;
-  const endDate = document.getElementById("analytics-end-date")?.value;
+  let startDate = document.getElementById("analytics-start-date")?.value;
+  let endDate = document.getElementById("analytics-end-date")?.value;
+  // A year that is still being typed (0002, 0020...) would mean drawing centuries of months
+  if ((startDate && startDate < "1900") || (endDate && endDate < "1900")) return;
+  if (startDate && endDate && startDate > endDate) [startDate, endDate] = [endDate, startDate];
+  const renderId = ++analyticsRenderId;
   const canvas = document.getElementById("analyticsChart");
   const chartTitle = document.getElementById("chart-title");
   const foodListContainer = document.getElementById("calendar-food-list");
@@ -2054,6 +2423,7 @@ async function renderAnalyticsChart() {
 
   const avgPanel = document.getElementById("average-panel");
   if (avgPanel) avgPanel.style.display = "none";
+  document.getElementById("intro-compare")?.classList.add("hidden");
 
   const titleCard = chartTitle?.closest(".card") || chartTitle?.parentElement;
   const canvasCard = canvas?.closest(".card") || canvas?.parentElement;
@@ -2063,12 +2433,13 @@ async function renderAnalyticsChart() {
   const records = window.allRecords || allPastRecords || [];
 
   // Toggle chart container visibility based on active view
-  if (activeView === "food" || activeView === "foods" || activeView === "enzyme") {
+  const introMode = { food: "food", foods: "food", enzyme: "enzyme", medicine: "medicine" }[activeView];
+  if (introMode) {
     if (titleCard) titleCard.style.display = "none";
     if (canvasCard) canvasCard.style.display = "none";
     if (foodListContainer) foodListContainer.style.display = "block";
     
-    await renderFirstFoodCalendar(startDate, endDate, records, activeView === "enzyme" ? "enzyme" : "food");
+    await renderFirstFoodCalendar(startDate, endDate, records, introMode);
     return; // Safely exits so no chart logic runs
   } else {
     if (titleCard) titleCard.style.display = "block";
@@ -2179,6 +2550,7 @@ async function renderAnalyticsChart() {
     if (chartTitle) chartTitle.innerText = "Formula Intake Overview";
 
     const formulaGoal = await getGoal("formula");
+    if (renderId !== analyticsRenderId) return;
   
     const formulaByDate = {};
     records.forEach(item => {
@@ -2213,6 +2585,7 @@ async function renderAnalyticsChart() {
     if (chartTitle) chartTitle.innerText = "Water Cups Intake Overview";
 
     const waterGoal = await getGoal("water");
+    if (renderId !== analyticsRenderId) return;
   
     const waterByDate = {};
     records.forEach(item => {
@@ -2255,6 +2628,7 @@ async function renderAnalyticsChart() {
 
     // 1. Fetch walk goal
     const walkGoal = await getGoal("walk");
+    if (renderId !== analyticsRenderId) return;
     
     // 2. Update input field if present on page
     const walkInput = document.getElementById("walk-goal-input");
@@ -2269,7 +2643,7 @@ async function renderAnalyticsChart() {
       if (endDate && logDate > endDate) return;
 
       const walkMins = parseFloat(logData.selfCare?.walkMinutes || 0);
-      if (walkMins > 0) walkByDate[logDate] = walkMins;
+      if (walkMins > 0) walkByDate[logDate] = (walkByDate[logDate] || 0) + walkMins;
     });
 
     const dates = Object.keys(walkByDate).sort();
@@ -2287,6 +2661,7 @@ async function renderAnalyticsChart() {
 
     // 1. Fetch sleep goal
     const sleepGoal = await getGoal("sleep");
+    if (renderId !== analyticsRenderId) return;
     
     // 2. Update input field if present on page
     const sleepInput = document.getElementById("sleep-goal-input");
@@ -2301,7 +2676,7 @@ async function renderAnalyticsChart() {
       if (endDate && logDate > endDate) return;
 
       const sleepHrs = parseFloat(logData.selfCare?.sleepHours || 0);
-      if (sleepHrs > 0) sleepByDate[logDate] = sleepHrs;
+      if (sleepHrs > 0) sleepByDate[logDate] = (sleepByDate[logDate] || 0) + sleepHrs;
     });
 
     const dates = Object.keys(sleepByDate).sort();
@@ -2480,7 +2855,9 @@ function drawChart(canvas, labels, data, barColors, yLabel = "Days") {
       labels: labels,
       datasets: [{
         data: data,
-        backgroundColor: barColors
+        backgroundColor: barColors,
+        borderColor: getComputedStyle(document.documentElement).getPropertyValue("--chart-outline").trim() || "transparent",
+        borderWidth: 1
       }]
     },
     options: {
@@ -2660,7 +3037,7 @@ function renderBMCalendar(startDate, endDate, records) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.innerText = btnLabel;
-        btn.style.cssText = `padding: 4px 10px; font-size: 0.8rem; border-radius: 4px; border: 1px solid #ccc; cursor: pointer; background-color: ${mKey === window.activeCalendarMonth ? '#8e44ad' : '#ffffff'}; color: ${mKey === window.activeCalendarMonth ? '#ffffff' : '#333333'}; font-weight: ${mKey === window.activeCalendarMonth ? 'bold' : 'normal'};`;
+        btn.style.cssText = `padding: 4px 10px; font-size: 0.8rem; border-radius: 4px; border: 1px solid var(--border-strong); cursor: pointer; background-color: ${mKey === window.activeCalendarMonth ? '#8e44ad' : 'var(--surface)'}; color: ${mKey === window.activeCalendarMonth ? '#ffffff' : 'var(--text-2)'}; font-weight: ${mKey === window.activeCalendarMonth ? 'bold' : 'normal'};`;
 
         btn.addEventListener("click", () => {
           window.activeCalendarMonth = mKey;
@@ -2719,7 +3096,7 @@ function renderBMCalendar(startDate, endDate, records) {
     const entries = bmMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.cssText = "border: 1px solid #e0e0e0; border-radius: 4px; padding: 4px 2px; min-height: 55px; background-color: #ffffff; display: flex; flex-direction: column; align-items: center;";
+    cell.style.cssText = "border: 1px solid var(--border); border-radius: 4px; padding: 4px 2px; min-height: 3.4375rem; background-color: var(--surface); display: flex; flex-direction: column; align-items: center;";
 
     const numSpan = document.createElement("span");
     numSpan.style.cssText = "font-weight: bold; font-size: 0.8rem; margin-bottom: 3px;";
@@ -2734,7 +3111,7 @@ function renderBMCalendar(startDate, endDate, records) {
       const noBmBadge = document.createElement("span");
       const noBmColor = BM_TYPE_COLORS["No BM"] || "#7f8c8d";
       
-      noBmBadge.style.cssText = `background-color: ${noBmColor}; color: #fff; border-radius: 3px; padding: 1px 3px; font-size: 0.65rem; font-weight: 600; white-space: nowrap;`;
+      noBmBadge.style.cssText = `background-color: ${noBmColor}; color: #fff; border-radius: 3px; padding: 1px 3px; font-size: max(10px, 0.65rem); font-weight: 600; white-space: nowrap;`;
       noBmBadge.innerText = "No BM";
       noBmBadge.title = "No Bowel Movements recorded for this day";
       container.appendChild(noBmBadge);
@@ -2745,7 +3122,7 @@ function renderBMCalendar(startDate, endDate, records) {
         const typeNum = parseInt(entry.type, 10);
         const typeColor = BM_TYPE_COLORS[typeNum] || "#8e44ad";
         
-        badge.style.cssText = `background-color: ${typeColor}; color: ${typeColor === "#f1c40f" ? "#333" : "#fff"}; border-radius: 3px; padding: 1px 3px; font-size: 0.65rem; font-weight: 600; white-space: nowrap; cursor: pointer;`;
+        badge.style.cssText = `background-color: ${typeColor}; color: ${typeColor === "#f1c40f" ? "#333" : "#fff"}; border-radius: 3px; padding: 1px 3px; font-size: max(10px, 0.65rem); font-weight: 600; white-space: nowrap; cursor: pointer;`;
         
         // Displays "Type X" by default, or "Type X (Time)" if time is logged
         badge.innerText = `Type ${entry.type}`;
@@ -2781,6 +3158,7 @@ function createFoodRowElement(name, unit = "", amount = "", isChecked = false, i
   const row = document.createElement("div");
   row.className = "food-row" + (isHighlighted ? " new-food-highlight" : "");
 
+  [name, unit, amount] = escapeHtml([name, unit, amount]);
   const id = `food-${name.toLowerCase().replace(/\s+/g, "-")}`;
 
   row.innerHTML = `
@@ -2808,7 +3186,7 @@ async function saveCustomFoodsToFirebase(customFoodsList) {
   }
 }
 
-// Helper to fetch current array of custom foods from Firestore
+// Helper to fetch current array of custom foods from Firestore (null if it couldn't be read)
 async function getStoredCustomFoods() {
   const user = currentUser || auth.currentUser;
   if (!user) return [];
@@ -2821,8 +3199,28 @@ async function getStoredCustomFoods() {
     }
   } catch (err) {
     console.error("Error loading custom foods from Firebase:", err);
+    return null;
   }
   return [];
+}
+
+// Foods that are part of the page itself, not added by an account
+const BUILT_IN_FOODS = new Set(
+  Array.from(document.querySelectorAll('#foods-grid input[name="food-check"]')).map(input => input.value.toLowerCase())
+);
+
+function clearCustomFoodsAndEnzymes() {
+  document.querySelectorAll("#foods-grid .food-row").forEach(row => {
+    row.classList.remove("new-food-highlight");
+    if (!BUILT_IN_FOODS.has(row.querySelector('input[name="food-check"]').value.toLowerCase())) row.remove();
+  });
+  document.getElementById("custom-enzymes-grid")?.replaceChildren();
+}
+
+// The saved list has to be read before it can be added to. If that fails, change nothing:
+// saving a list we couldn't read would wipe out what is already there.
+function warnListUnavailable() {
+  alert("Couldn't reach your account, so nothing was changed. Please check your connection and try again.");
 }
 
 // Load custom foods into DOM
@@ -2830,7 +3228,9 @@ export async function loadUserCustomFoods() {
   const foodsContainer = document.getElementById("foods-grid");
   if (!foodsContainer) return;
 
-  const customFoods = await getStoredCustomFoods();
+  const user = currentUser;
+  const customFoods = (await getStoredCustomFoods()) || [];
+  if (currentUser !== user) return; // signed out or switched accounts meanwhile
 
   customFoods.forEach(food => {
     // Find matching checkbox (works for both static HTML and custom rows)
@@ -2854,7 +3254,10 @@ export async function loadUserCustomFoods() {
 
 // ---------- Custom Enzymes ----------
 function enzymeKey(name) {
-  return "custom_" + name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const cleaned = name.toLowerCase().trim();
+  // Names with no English letters or digits (e.g. Chinese) keep their own letters
+  return "custom_" + (cleaned.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") ||
+    cleaned.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, ""));
 }
 
 function createCustomEnzymeRow(name) {
@@ -2916,6 +3319,7 @@ async function getStoredCustomEnzymes() {
     if (snap.exists() && Array.isArray(snap.data().customEnzymes)) return snap.data().customEnzymes;
   } catch (err) {
     console.error("Error loading custom enzymes:", err);
+    return null;
   }
   return [];
 }
@@ -2933,7 +3337,9 @@ async function saveCustomEnzymes(list) {
 export async function loadUserCustomEnzymes() {
   const grid = document.getElementById("custom-enzymes-grid");
   if (!grid) return;
-  const list = await getStoredCustomEnzymes();
+  const user = currentUser;
+  const list = (await getStoredCustomEnzymes()) || [];
+  if (currentUser !== user) return; // signed out or switched accounts meanwhile
   list.forEach(e => {
     if (e && e.name && !grid.querySelector(`[data-enzyme-key="${enzymeKey(e.name)}"]`)) {
       grid.appendChild(createCustomEnzymeRow(e.name));
@@ -2962,6 +3368,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       const list = await getStoredCustomEnzymes();
+      if (!list) return warnListUnavailable();
       if (!list.some(e => enzymeKey(e.name) === key)) {
         list.push({ name });
         await saveCustomEnzymes(list);
@@ -2978,7 +3385,9 @@ document.addEventListener("DOMContentLoaded", () => {
         .filter(r => r.querySelector('input[type="checkbox"]').checked);
       if (!rows.length) return;
       const keys = new Set(rows.map(r => r.dataset.enzymeKey));
-      const list = (await getStoredCustomEnzymes()).filter(e => !keys.has(enzymeKey(e.name)));
+      const stored = await getStoredCustomEnzymes();
+      if (!stored) return warnListUnavailable();
+      const list = stored.filter(e => !keys.has(enzymeKey(e.name)));
       rows.forEach(r => r.remove());
       await saveCustomEnzymes(list);
     };
@@ -3010,6 +3419,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       let customFoods = await getStoredCustomFoods();
+      if (!customFoods) return warnListUnavailable();
       if (!customFoods.some(f => f.name.toLowerCase() === foodName.toLowerCase())) {
         customFoods.push({ name: foodName, unit: unit, isHighlighted: true });
         await saveCustomFoodsToFirebase(customFoods);
@@ -3032,12 +3442,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const checkedInputs = container.querySelectorAll('input[name="food-check"]:checked');
       let customFoods = await getStoredCustomFoods();
+      if (!customFoods) return warnListUnavailable();
 
       checkedInputs.forEach(input => {
         const foodName = input.value;
         const row = input.closest(".food-row");
 
-        const isCustom = customFoods.some(f => f.name.toLowerCase() === foodName.toLowerCase());
+        const isCustom = !BUILT_IN_FOODS.has(foodName.toLowerCase()) && customFoods.some(f => f.name.toLowerCase() === foodName.toLowerCase());
         if (isCustom) {
           customFoods = customFoods.filter(f => f.name.toLowerCase() !== foodName.toLowerCase());
           if (row) row.remove();
@@ -3057,6 +3468,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const checkedInputs = container.querySelectorAll('input[type="checkbox"]:checked');
       let customFoods = await getStoredCustomFoods();
+      if (!customFoods) return warnListUnavailable();
 
       checkedInputs.forEach(input => {
         const row = input.closest(".food-row");
@@ -3068,7 +3480,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const customIndex = customFoods.findIndex(f => f.name.toLowerCase() === foodName.toLowerCase());
 
         if (customIndex !== -1) {
-          if (!nowHighlighted && !customFoods[customIndex].isCustom) {
+          if (!nowHighlighted && BUILT_IN_FOODS.has(foodName.toLowerCase())) {
             // If standard food is un-highlighted, remove from custom list
             customFoods.splice(customIndex, 1);
           } else {
@@ -3185,7 +3597,7 @@ function renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTota
     const total = dailyTotals[fullDateKey];
 
     const cell = document.createElement("div");
-    cell.style.cssText = "border: 1px solid #e0e0e0; border-radius: 4px; padding: 4px 2px; min-height: 55px; background: #fff; display: flex; flex-direction: column; align-items: center;";
+    cell.style.cssText = "border: 1px solid var(--border); border-radius: 4px; padding: 4px 2px; min-height: 3.4375rem; background: var(--surface); display: flex; flex-direction: column; align-items: center;";
 
     const numSpan = document.createElement("span");
     numSpan.style.cssText = "font-weight: bold; font-size: 0.8rem; margin-bottom: 3px;";
@@ -3194,7 +3606,7 @@ function renderSummaryCalendarGrid(grid, activeYear, activeMonthIndex, dailyTota
 
     if (total > 0) {
       const badge = document.createElement("span");
-      badge.style.cssText = `background-color: ${badgeColor}; color: #fff; border-radius: 3px; padding: 1px 4px; font-size: 0.65rem; font-weight: 600; white-space: nowrap;`;
+      badge.style.cssText = `background-color: ${badgeColor}; color: #fff; border-radius: 3px; padding: 1px 4px; font-size: max(10px, 0.65rem); font-weight: 600; white-space: nowrap;`;
       badge.innerText = badgeFormatter ? badgeFormatter(total) : `${total} ${unitLabel}`;
       cell.appendChild(badge);
     }
@@ -3236,15 +3648,15 @@ function renderMonthNavigation(startDate, endDate) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.innerText = btnLabel;
-    btn.style.cssText = "padding: 4px 10px; font-size: 0.8rem; border-radius: 4px; border: 1px solid #ccc; cursor: pointer;";
+    btn.style.cssText = "padding: 4px 10px; font-size: 0.8rem; border-radius: 4px; border: 1px solid var(--border-strong); cursor: pointer;";
 
     if (mKey === window.activeCalendarMonth) {
-      btn.style.backgroundColor = "#2c3e50";
+      btn.style.backgroundColor = "var(--nav-button)";
       btn.style.color = "#ffffff";
       btn.style.fontWeight = "bold";
     } else {
-      btn.style.backgroundColor = "#ffffff";
-      btn.style.color = "#333333";
+      btn.style.backgroundColor = "var(--surface)";
+      btn.style.color = "var(--text-2)";
     }
 
     btn.addEventListener("click", () => {
@@ -3307,16 +3719,16 @@ function renderMoodCalendar(startDate, endDate, records) {
         btn.style.padding = "4px 10px";
         btn.style.fontSize = "0.8rem";
         btn.style.borderRadius = "4px";
-        btn.style.border = "1px solid #ccc";
+        btn.style.border = "1px solid var(--border-strong)";
         btn.style.cursor = "pointer";
 
         if (mKey === window.activeCalendarMonth) {
-          btn.style.backgroundColor = "#2c3e50";
+          btn.style.backgroundColor = "var(--nav-button)";
           btn.style.color = "#ffffff";
           btn.style.fontWeight = "bold";
         } else {
-          btn.style.backgroundColor = "#ffffff";
-          btn.style.color = "#333333";
+          btn.style.backgroundColor = "var(--surface)";
+          btn.style.color = "var(--text-2)";
         }
 
         btn.addEventListener("click", () => {
@@ -3396,11 +3808,11 @@ function renderMoodCalendar(startDate, endDate, records) {
     const entries = dateItemsMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.border = "1px solid #e0e0e0";
+    cell.style.border = "1px solid var(--border)";
     cell.style.borderRadius = "4px";
     cell.style.padding = "4px 2px";
     cell.style.minHeight = "55px";
-    cell.style.backgroundColor = "#ffffff";
+    cell.style.backgroundColor = "var(--surface)";
     cell.style.display = "flex";
     cell.style.flexDirection = "column";
     cell.style.alignItems = "center";
@@ -3425,7 +3837,7 @@ function renderMoodCalendar(startDate, endDate, records) {
       badge.style.color = (entry.color === "#f1c40f") ? "#333" : "#fff";
       badge.style.borderRadius = "3px";
       badge.style.padding = "1px 3px";
-      badge.style.fontSize = "0.65rem";
+      badge.style.fontSize = "max(10px, 0.65rem)";
       badge.style.fontWeight = "600";
       badge.style.whiteSpace = "nowrap";
       badge.innerText = entry.time ? entry.time : entry.label;
@@ -3482,16 +3894,16 @@ function renderBehaviorCalendar(startDate, endDate, records, colorMap = {}) {
         btn.style.padding = "4px 10px";
         btn.style.fontSize = "0.8rem";
         btn.style.borderRadius = "4px";
-        btn.style.border = "1px solid #ccc";
+        btn.style.border = "1px solid var(--border-strong)";
         btn.style.cursor = "pointer";
 
         if (mKey === window.activeCalendarMonth) {
-          btn.style.backgroundColor = "#2c3e50";
+          btn.style.backgroundColor = "var(--nav-button)";
           btn.style.color = "#ffffff";
           btn.style.fontWeight = "bold";
         } else {
-          btn.style.backgroundColor = "#ffffff";
-          btn.style.color = "#333333";
+          btn.style.backgroundColor = "var(--surface)";
+          btn.style.color = "var(--text-2)";
         }
 
         btn.addEventListener("click", () => {
@@ -3575,11 +3987,11 @@ function renderBehaviorCalendar(startDate, endDate, records, colorMap = {}) {
     const entries = dateItemsMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.border = "1px solid #e0e0e0";
+    cell.style.border = "1px solid var(--border)";
     cell.style.borderRadius = "4px";
     cell.style.padding = "4px 2px";
     cell.style.minHeight = "55px";
-    cell.style.backgroundColor = "#ffffff";
+    cell.style.backgroundColor = "var(--surface)";
     cell.style.display = "flex";
     cell.style.flexDirection = "column";
     cell.style.alignItems = "center";
@@ -3604,7 +4016,7 @@ function renderBehaviorCalendar(startDate, endDate, records, colorMap = {}) {
       badge.style.color = (entry.color === "#f1c40f") ? "#333" : "#fff";
       badge.style.borderRadius = "3px";
       badge.style.padding = "1px 3px";
-      badge.style.fontSize = "0.65rem";
+      badge.style.fontSize = "max(10px, 0.65rem)";
       badge.style.fontWeight = "600";
       badge.style.whiteSpace = "nowrap";
       badge.innerText = entry.time ? entry.time : entry.label;
@@ -3666,16 +4078,16 @@ function renderSummaryCalendar(startDate, endDate, records) {
         btn.style.padding = "4px 10px";
         btn.style.fontSize = "0.8rem";
         btn.style.borderRadius = "4px";
-        btn.style.border = "1px solid #ccc";
+        btn.style.border = "1px solid var(--border-strong)";
         btn.style.cursor = "pointer";
 
         if (mKey === window.activeCalendarMonth) {
-          btn.style.backgroundColor = "#2c3e50";
+          btn.style.backgroundColor = "var(--nav-button)";
           btn.style.color = "#ffffff";
           btn.style.fontWeight = "bold";
         } else {
-          btn.style.backgroundColor = "#ffffff";
-          btn.style.color = "#333333";
+          btn.style.backgroundColor = "var(--surface)";
+          btn.style.color = "var(--text-2)";
         }
 
         btn.addEventListener("click", () => {
@@ -3742,11 +4154,11 @@ function renderSummaryCalendar(startDate, endDate, records) {
     const entries = dateSummaryMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.border = "1px solid #e0e0e0";
+    cell.style.border = "1px solid var(--border)";
     cell.style.borderRadius = "4px";
     cell.style.padding = "4px 2px";
     cell.style.minHeight = "55px";
-    cell.style.backgroundColor = "#ffffff";
+    cell.style.backgroundColor = "var(--surface)";
     cell.style.display = "flex";
     cell.style.flexDirection = "column";
     cell.style.alignItems = "center";
@@ -3771,7 +4183,7 @@ function renderSummaryCalendar(startDate, endDate, records) {
       badge.style.color = (entry.color === "#f1c40f") ? "#333" : "#fff";
       badge.style.borderRadius = "3px";
       badge.style.padding = "1px 4px";
-      badge.style.fontSize = "0.65rem";
+      badge.style.fontSize = "max(10px, 0.65rem)";
       badge.style.fontWeight = "600";
       badge.style.whiteSpace = "nowrap";
       badge.innerText = entry.label;
@@ -3783,9 +4195,298 @@ function renderSummaryCalendar(startDate, endDate, records) {
   }
 }
 
+// ---------- Introductions: foods, medicines, enzymes ----------
+const INTRO_WORDS = { food: "Food", enzyme: "Enzyme", medicine: "Medicine" };
+
+// Names of everything of this kind that was actually taken in one log
+function getItemsTaken(mode, log) {
+  if (mode === "enzyme") {
+    const builtIn = { noFenol: "No-Fenol", carbDgts: "Carb Digest", chew: "Chewable" };
+    return Object.entries(log.enzymes || {})
+      .filter(([, v]) => v?.checked)
+      .map(([key, v]) => builtIn[key] || v.name);
+  }
+
+  if (mode === "medicine") {
+    // Every new log starts with a pre-filled "Cromolyn" row, so without a time it wasn't taken
+    const timed = [...(log.cromolynMeds || []), ...(log.herbalMeds || [])]
+      .filter(m => m?.name && (m.time || m.name.trim().toLowerCase() !== "cromolyn"));
+    const listed = [log.morningMeds, log.eveningMeds, log.bedtimeMeds]
+      .flatMap(section => Array.isArray(section?.list) ? section.list : (Array.isArray(section) ? section : []))
+      .filter(m => m?.name && !["discontinued", "unchecked", false].includes(m.active));
+    return [...timed, ...listed].map(m => m.name);
+  }
+
+  const foods = [log.foods, log.foodData, ...(Array.isArray(log.soups) ? log.soups.map(soup => soup?.ingredients) : [])];
+  return foods.flat().filter(Boolean)
+    .map(f => typeof f === "object" ? (f.name || f.food || f.label || "") : String(f));
+}
+
+function cleanItemName(rawName) {
+  return String(rawName || "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// Every item with the dates it was logged, oldest first. Names match regardless of
+// upper/lower case and extra spaces; the first spelling used is the one shown.
+function getItemHistory(mode, records) {
+  const items = new Map();
+  records
+    .map(item => item.data || item)
+    .filter(log => log.date)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .forEach(log => {
+      getItemsTaken(mode, log).forEach(rawName => {
+        const name = cleanItemName(rawName);
+        if (!name) return;
+        const key = name.toLowerCase();
+        if (!items.has(key)) items.set(key, { key, name: name.charAt(0).toUpperCase() + name.slice(1), dates: [] });
+        const dates = items.get(key).dates;
+        if (dates[dates.length - 1] !== log.date) dates.push(log.date);
+      });
+    });
+  return [...items.values()];
+}
+
+// Whether a medicine has been stopped. Being marked discontinued after its last dose counts
+// right away. One that just isn't logged any more counts after a week, so a skipped day or
+// a half-finished log for today doesn't look like stopping.
+const STOPPED_AFTER_DAYS = 7;
+
+function isMedicineStopped(item, records) {
+  const lastTaken = item.dates[item.dates.length - 1];
+  const laterLogs = records.map(r => r.data || r).filter(log => log.date > lastTaken);
+  if (!laterLogs.length) return false;
+
+  const discontinued = laterLogs.some(log =>
+    [log.morningMeds, log.eveningMeds, log.bedtimeMeds]
+      .flatMap(section => Array.isArray(section?.list) ? section.list : (Array.isArray(section) ? section : []))
+      .some(m => m?.active === "discontinued" && cleanItemName(m.name).toLowerCase() === item.key));
+  const lastLog = laterLogs.reduce((latest, log) => log.date > latest ? log.date : latest, lastTaken);
+  return discontinued || countDays(lastTaken, lastLog) > STOPPED_AFTER_DAYS;
+}
+
+// An average type can hide a change (types 1 and 7 average to a normal-looking 4), so types
+// are also counted by group.
+const BM_TYPE_GROUPS = [["Hard (types 1-2)", 1, 2], ["Normal (types 3-5)", 3, 5], ["Loose (types 6-7)", 6, 7]];
+
+// Numbers that can be compared before and after. "daily" stats have one total per day;
+// "rating" stats have one value per entry. blankIsZero: a log without entries means 0.
+const COMPARE_STATS = {
+  bm: { label: "Bowel movements per day", blankIsZero: true, count: log => (log.bowelMovements || []).filter(b => b?.type && b.type !== "No BM").length },
+  bmType: { label: "Bowel movement type (1-7)", rating: true, groups: BM_TYPE_GROUPS, values: log => (log.bowelMovements || []).map(b => parseFloat(b?.type)).filter(n => !isNaN(n)) },
+  formula: { label: "Formula (scoops per day)", blankIsZero: true, totals: "formula" },
+  water: { label: "Water (cups per day)", blankIsZero: true, totals: "water" },
+  walk: { label: "Walking (minutes per day)", totals: "walk" },
+  sleep: { label: "Sleep (hours per day)", totals: "sleep" },
+  pain: { label: "Pain logs per day (minor or severe)", blankIsZero: true, count: log => (log.painLogs || []).filter(p => /minor|severe/i.test(typeof p === "string" ? p : (p?.level || p?.painLevel || ""))).length },
+  behavior: { label: "Behavior logs per day", blankIsZero: true, count: log => (log.behaviorLogs || []).filter(b => typeof b === "string" ? b : b?.type).length }
+};
+
+function shiftDate(dateStr, days) {
+  const d = new Date(dateStr + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function countDays(start, end) {
+  return Math.round((new Date(end + "T00:00:00") - new Date(start + "T00:00:00")) / 86400000) + 1;
+}
+
+// Average, highest and lowest of one stat between two dates, or null if nothing was recorded.
+// Averages count days without a log as 0, the same as the other analytics averages.
+function summarizeStat(stat, records, period) {
+  const logs = records.map(item => item.data || item)
+    .filter(log => log.date && log.date >= period.start && log.date <= period.end);
+  let values;
+
+  if (stat.rating) {
+    values = logs.flatMap(stat.values);
+  } else {
+    let byDate = {};
+    if (stat.totals) byDate = getAllDailyTotals(stat.totals, logs);
+    else logs.forEach(log => { byDate[log.date] = (byDate[log.date] || 0) + stat.count(log); });
+    if (stat.blankIsZero) logs.forEach(log => { byDate[log.date] = byDate[log.date] || 0; });
+    values = Object.values(byDate);
+  }
+  if (!values.length) return null;
+
+  const total = values.reduce((sum, v) => sum + v, 0);
+  return {
+    average: total / (stat.rating ? values.length : countDays(period.start, period.end)),
+    highest: Math.max(...values),
+    lowest: Math.min(...values),
+    groups: (stat.groups || []).map(([, from, to]) => {
+      const count = values.filter(v => v >= from && v <= to).length;
+      return { count, percent: Math.round((count / values.length) * 100) };
+    })
+  };
+}
+
+const compareState = { items: {}, moment: "first", days: "30", stat: "bm" };
+
+// "What changed?" panel between the calendar and the introduced log
+function renderIntroCompare(mode, history, introduced, records) {
+  const panel = document.getElementById("intro-compare");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  const word = INTRO_WORDS[mode].toLowerCase();
+
+  if (!history.length) {
+    panel.innerHTML = `<h4>What changed?</h4><p class="compare-note">Once a ${word} is logged, you can compare the days before and after it here.</p>`;
+    return;
+  }
+
+  panel.innerHTML = `
+    <h4>What changed?</h4>
+    <div class="compare-controls">
+      <label>${INTRO_WORDS[mode]}<select id="compare-item"></select></label>
+      <label>Compare before and after
+        <select id="compare-moment">
+          <option value="first">It was first taken</option>
+          <option value="last">It was last taken (stopped)</option>
+        </select>
+      </label>
+      <label>Days on each side
+        <select id="compare-days">
+          <option value="7">7 days</option>
+          <option value="14">14 days</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+          <option value="all">All logged days</option>
+        </select>
+      </label>
+      <label>What to check
+        <select id="compare-stat">
+          ${Object.entries(COMPARE_STATS).map(([id, stat]) => `<option value="${id}">${stat.label}</option>`).join("")}
+          <option value="all">Everything</option>
+        </select>
+      </label>
+    </div>
+    <div id="compare-result" aria-live="polite"></div>
+  `;
+
+  // New items first in the list, then everything else that has been logged
+  const newKeys = new Set(Object.keys(introduced).map(name => name.toLowerCase()));
+  const byNewest = [...history].sort((a, b) => b.dates[0].localeCompare(a.dates[0]) || a.name.localeCompare(b.name));
+  const groups = [
+    [`New ${word}s`, byNewest.filter(item => newKeys.has(item.key))],
+    [`Other ${word}s`, byNewest.filter(item => !newKeys.has(item.key))]
+  ].filter(([, items]) => items.length);
+
+  const itemSelect = panel.querySelector("#compare-item");
+  groups.forEach(([label, items]) => {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    items.forEach(item => group.append(new Option(item.name, item.key)));
+    itemSelect.append(group);
+  });
+  if (!history.some(item => item.key === compareState.items[mode])) {
+    compareState.items[mode] = groups[0][1][0].key;
+  }
+
+  const momentSelect = panel.querySelector("#compare-moment");
+  const daysSelect = panel.querySelector("#compare-days");
+  const statSelect = panel.querySelector("#compare-stat");
+  itemSelect.value = compareState.items[mode];
+  momentSelect.value = compareState.moment;
+  daysSelect.value = compareState.days;
+  statSelect.value = compareState.stat;
+
+  const update = () => {
+    compareState.items[mode] = itemSelect.value;
+    compareState.moment = momentSelect.value;
+    compareState.days = daysSelect.value;
+    compareState.stat = statSelect.value;
+    showComparison(panel.querySelector("#compare-result"), history.find(item => item.key === itemSelect.value), records);
+  };
+  [itemSelect, momentSelect, daysSelect, statSelect].forEach(el => el.addEventListener("change", update));
+  update();
+}
+
+function showComparison(resultEl, item, records) {
+  resultEl.innerHTML = "";
+  const addNote = (text) => {
+    const p = document.createElement("p");
+    p.className = "compare-note";
+    p.textContent = text;
+    resultEl.append(p);
+  };
+
+  const logDates = [...new Set(records.map(r => (r.data || r).date).filter(Boolean))].sort();
+  const firstLog = logDates[0];
+  const lastLog = logDates[logDates.length - 1];
+  const stopped = compareState.moment === "last";
+  const date = stopped ? item.dates[item.dates.length - 1] : item.dates[0];
+
+  if (!stopped && date === firstLog) {
+    addNote(`${item.name} is already in the first log (${formatAvgDate(date)}), so there are no earlier days to compare with.`);
+    return;
+  }
+  if (stopped && date === lastLog) {
+    addNote(`${item.name} is still in the most recent log (${formatAvgDate(date)}), so there are no days after it to compare yet.`);
+    return;
+  }
+
+  // The first day taken belongs to "after"; the last day taken belongs to "before"
+  const beforeEnd = stopped ? date : shiftDate(date, -1);
+  const afterStart = shiftDate(beforeEnd, 1);
+  const span = compareState.days === "all" ? null : Number(compareState.days);
+  const before = { start: span ? shiftDate(beforeEnd, 1 - span) : firstLog, end: beforeEnd };
+  const after = { start: afterStart, end: span ? shiftDate(afterStart, span - 1) : lastLog };
+  // Never reach past the first or last log
+  if (before.start < firstLog) before.start = firstLog;
+  if (after.end > lastLog) after.end = lastLog;
+
+  const describe = (label, period) => {
+    const total = countDays(period.start, period.end);
+    const logged = logDates.filter(d => d >= period.start && d <= period.end).length;
+    addNote(`${label}: ${formatAvgDate(period.start)} – ${formatAvgDate(period.end)} (${logged} of ${total} day${total === 1 ? "" : "s"} logged)`);
+    return logged / total;
+  };
+  addNote(`${item.name} was ${stopped ? "last" : "first"} logged on ${formatAvgDate(date)}.`);
+  const beforeCoverage = describe("Before", before);
+  const afterCoverage = describe("After", after);
+
+  const format = n => String(Math.round(n * 100) / 100);
+  const describeChange = (from, to, unit = "") => {
+    const diff = Math.round((to - from) * 100) / 100;
+    return diff === 0 ? "No change" : `${diff > 0 ? "▲ +" : "▼ −"}${Math.abs(diff)}${unit}`;
+  };
+  const ids = compareState.stat === "all" ? Object.keys(COMPARE_STATS) : [compareState.stat];
+  ids.forEach(id => {
+    const stat = COMPARE_STATS[id];
+    const a = summarizeStat(stat, records, before);
+    const b = summarizeStat(stat, records, after);
+    const rows = [["Average", "average"], ["Highest", "highest"], ["Lowest", "lowest"]].map(([label, key]) => {
+      return `<tr><th scope="row">${label}</th><td>${a ? format(a[key]) : "–"}</td><td>${b ? format(b[key]) : "–"}</td><td>${a && b ? describeChange(a[key], b[key]) : "–"}</td></tr>`;
+    }).join("");
+    const groupCell = group => group ? `${group.count} (${group.percent}%)` : "–";
+    const groupRows = (stat.groups || []).map(([label], i) =>
+      `<tr><th scope="row">${label}</th><td>${groupCell(a?.groups[i])}</td><td>${groupCell(b?.groups[i])}</td><td>${a && b ? describeChange(a.groups[i].percent, b.groups[i].percent, "%") : "–"}</td></tr>`
+    ).join("");
+
+    const table = document.createElement("table");
+    table.className = "compare-table";
+    table.innerHTML = `<caption>${stat.label}</caption>
+      <thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+      <tbody>${rows}${groupRows}</tbody>`;
+    resultEl.append(table);
+    if (groupRows) addNote("Hard, normal and loose show how many bowel movements were each kind. The change compares their share of the total.");
+    if (!a || !b) addNote(`Nothing recorded ${!a && !b ? "in either period" : !a ? "before" : "after"}.`);
+  });
+
+  if (ids.some(id => !COMPARE_STATS[id].rating)) {
+    addNote("Averages count days without an entry as 0. Highest and lowest only use logged days.");
+    if (Math.abs(beforeCoverage - afterCoverage) > 0.25) {
+      addNote("One side has many more unlogged days than the other, so part of the difference in averages may come from missing logs.");
+    }
+  }
+  addNote("This shows what changed around the same time, not what caused it.");
+}
+
 export async function renderFirstFoodCalendar(startDate, endDate, records, mode = "food") {
-  const isEnzymeMode = mode === "enzyme";
-  const itemWord = isEnzymeMode ? "Enzyme" : "Food";
+  const itemWord = INTRO_WORDS[mode];
+  const renderId = ++analyticsRenderId;
   const grid = document.getElementById("calendar-grid");
   const titleHeader = document.getElementById("calendar-title");
   const navContainer = document.getElementById("calendar-month-nav");
@@ -3797,7 +4498,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
   // Retrieve custom foods from Firestore instead of localStorage
   let customFoods = [];
   const user = currentUser || auth.currentUser;
-  if (user && !isEnzymeMode) {
+  if (user && mode === "food") {
     try {
       const docRef = doc(db, "users", user.uid, "logs", "food_settings");
       const docSnap = await getDoc(docRef);
@@ -3807,6 +4508,8 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     } catch (err) {
       console.error("Error fetching custom foods for calendar:", err);
     }
+    // Another view (or a newer render of this one) took over while waiting
+    if (renderId !== analyticsRenderId) return;
   }
 
   const highlightedNames = new Set(
@@ -3828,8 +4531,11 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     const logDate = logData.date;
     if (!logDate) return;
 
+    // Medicines are tracked automatically from the item history below
+    if (mode === "medicine") return;
+
     // Enzyme mode: first date each added (custom) enzyme was logged as taken
-    if (isEnzymeMode) {
+    if (mode === "enzyme") {
       Object.entries(logData.enzymes || {}).forEach(([k, v]) => {
         if (!k.startsWith("custom_") || !v || !v.name || !v.checked) return;
         const n = v.name.trim();
@@ -3842,13 +4548,14 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     // Flatten ingredients from 'soups', 'foods', or 'foodData'
     const ingredientsToProcess = [];
 
-    if (Array.isArray(logData.soups) && logData.soups.length > 0) {
+    if (Array.isArray(logData.soups)) {
       logData.soups.forEach(soup => {
         if (Array.isArray(soup.ingredients)) {
           ingredientsToProcess.push(...soup.ingredients);
         }
       });
-    } else if (Array.isArray(logData.foods)) {
+    }
+    if (Array.isArray(logData.foods)) {
       ingredientsToProcess.push(...logData.foods);
     } else if (logData.foodData) {
       const foods = Array.isArray(logData.foodData) ? logData.foodData : [logData.foodData];
@@ -3883,6 +4590,18 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
       }
     });
   });
+
+  const itemHistory = getItemHistory(mode, records);
+  const lastTakenDates = {};    // medicine name -> last day it was logged as taken
+  const stoppedMedicines = {};  // date -> medicines whose last dose was that day
+  if (mode === "medicine") {
+    itemHistory.forEach(item => {
+      const lastTaken = item.dates[item.dates.length - 1];
+      firstFoodDates[item.name] = item.dates[0];
+      lastTakenDates[item.name] = lastTaken;
+      if (isMedicineStopped(item, records)) (stoppedMedicines[lastTaken] ||= []).push(item.name);
+    });
+  }
 
   // Build month range for navigation
   const monthsInRange = [];
@@ -3921,16 +4640,16 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
         btn.style.padding = "4px 10px";
         btn.style.fontSize = "0.8rem";
         btn.style.borderRadius = "4px";
-        btn.style.border = "1px solid #ccc";
+        btn.style.border = "1px solid var(--border-strong)";
         btn.style.cursor = "pointer";
 
         if (mKey === window.activeCalendarMonth) {
-          btn.style.backgroundColor = "#2c3e50";
+          btn.style.backgroundColor = "var(--nav-button)";
           btn.style.color = "#ffffff";
           btn.style.fontWeight = "bold";
         } else {
-          btn.style.backgroundColor = "#ffffff";
-          btn.style.color = "#333333";
+          btn.style.backgroundColor = "var(--surface)";
+          btn.style.color = "var(--text-2)";
         }
 
         btn.addEventListener("click", () => {
@@ -3989,11 +4708,11 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     const introducedFoods = dateIntroductionsMap[fullDateKey] || [];
 
     const cell = document.createElement("div");
-    cell.style.border = "1px solid #e0e0e0";
+    cell.style.border = "1px solid var(--border)";
     cell.style.borderRadius = "4px";
     cell.style.padding = "4px 2px";
     cell.style.minHeight = "55px";
-    cell.style.backgroundColor = "#ffffff";
+    cell.style.backgroundColor = "var(--surface)";
     cell.style.display = "flex";
     cell.style.flexDirection = "column";
     cell.style.alignItems = "center";
@@ -4018,7 +4737,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
       badge.style.color = "#ffffff";
       badge.style.borderRadius = "3px";
       badge.style.padding = "1px 4px";
-      badge.style.fontSize = "0.65rem";
+      badge.style.fontSize = "max(10px, 0.65rem)";
       badge.style.fontWeight = "600";
       badge.style.whiteSpace = "nowrap";
       badge.style.overflow = "hidden";
@@ -4029,9 +4748,26 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
       badgeContainer.appendChild(badge);
     });
 
+    (stoppedMedicines[fullDateKey] || []).forEach(name => {
+      const badge = document.createElement("span");
+      badge.className = "stopped-badge";
+      badge.innerText = `✕ ${name}`;
+      badge.title = `Stopped. Last taken on ${fullDateKey}: ${name}`;
+      badgeContainer.appendChild(badge);
+    });
+
     cell.appendChild(badgeContainer);
     grid.appendChild(cell);
   }
+
+  if (Object.keys(stoppedMedicines).some(date => date.startsWith(window.activeCalendarMonth))) {
+    const legend = document.createElement("div");
+    legend.className = "calendar-legend";
+    legend.textContent = "Filled = first day taken. ✕ = stopped, shown on the last day it was taken.";
+    grid.appendChild(legend);
+  }
+
+  renderIntroCompare(mode, itemHistory, firstFoodDates, records);
 
   // Summary List Underneath Calendar
   let listContainer = document.getElementById("calendar-food-list");
@@ -4049,12 +4785,12 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     const sortedIntroductions = Object.entries(firstFoodDates).sort((a, b) => b[1].localeCompare(a[1]));
 
     if (sortedIntroductions.length === 0) {
-      listContainer.innerHTML = `<p style="color: #7f8c8d; font-style: italic; font-size: 0.9rem; text-align: center;">No new ${isEnzymeMode ? "enzymes" : "foods"} introduced yet.</p>`;
+      listContainer.innerHTML = `<p style="color: var(--text-5); font-style: italic; font-size: 0.9rem; text-align: center;">No new ${itemWord.toLowerCase()}s introduced yet.</p>`;
     } else {
       const title = document.createElement("h4");
       title.innerText = `All Introduced ${itemWord}s Log`;
       title.style.marginBottom = "10px";
-      title.style.color = "#2c3e50";
+      title.style.color = "var(--heading)";
       title.style.textAlign = "left";
       listContainer.appendChild(title);
 
@@ -4069,8 +4805,8 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
         li.style.justifyContent = "space-between";
         li.style.padding = "8px 12px";
         li.style.marginBottom = "6px";
-        li.style.backgroundColor = "#ffffff";
-        li.style.border = "1px solid #e0e0e0";
+        li.style.backgroundColor = "var(--surface)";
+        li.style.border = "1px solid var(--border)";
         li.style.borderLeft = "4px solid #2980b9";
         li.style.borderRadius = "4px";
         li.style.fontSize = "0.85rem";
@@ -4081,7 +4817,25 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
           year: 'numeric'
         });
 
-        li.innerHTML = `<strong>${foodName}</strong> <span style="color: #7f8c8d;">${formattedDate}</span>`;
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = foodName;
+        nameEl.style.overflowWrap = "anywhere";
+        const dateEl = document.createElement("span");
+        // Medicines in the very first log were probably started before logging began
+        dateEl.textContent = mode === "medicine" && dateStr === sortedRecords[0]?.data?.date
+          ? `${formattedDate} (first log)`
+          : formattedDate;
+        dateEl.style.cssText = "color: var(--text-5); text-align: right; flex-shrink: 0; margin-left: 8px;";
+        if (mode === "medicine") {
+          const lastTaken = lastTakenDates[foodName];
+          const stopped = (stoppedMedicines[lastTaken] || []).includes(foodName);
+          const lastEl = document.createElement("div");
+          lastEl.textContent = `${stopped ? "Stopped, last taken" : "Last taken"} ${formatAvgDate(lastTaken)}`;
+          if (stopped) lastEl.className = "stopped-text";
+          dateEl.prepend("Started ");
+          dateEl.append(lastEl);
+        }
+        li.append(nameEl, dateEl);
         ul.appendChild(li);
       });
 
@@ -4164,25 +4918,19 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 
-document.addEventListener("DOMContentLoaded", () => {
-  ["formula", "water", "walk", "sleep"].forEach(type => {
-    const btn = document.getElementById(`set-${type}-goal-btn`);
-    if (btn) btn.addEventListener("click", () => saveGoalToFirebase(type));
-  });
-});
-
 // Render cards in the UI for each recorded soup
 function renderSavedSoups() {
   savedSoupsList.innerHTML = "";
 
   if (loggedSoups.length === 0) {
-    savedSoupsList.innerHTML = `<p style="font-size: 0.95rem; color: #888; margin: 0;">No soups recorded yet.</p>`;
+    savedSoupsList.innerHTML = `<p style="font-size: 0.95rem; color: var(--text-5); margin: 0;">No soups recorded yet.</p>`;
     return;
   }
 
-  loggedSoups.forEach((soup, index) => {
+  loggedSoups.forEach((savedSoup, index) => {
+    const soup = escapeHtml(savedSoup);
     const card = document.createElement("div");
-    card.style.cssText = "position: relative; background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 12px 75px 12px 14px; margin-bottom: 10px; width: 100%; box-sizing: border-box;";
+    card.style.cssText = "position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 12px 4.6875rem 12px 14px; margin-bottom: 10px; width: 100%; box-sizing: border-box;";
 
     const formattedTime = soup.time ? formatTo12Hour(soup.time) : "No time";
     
@@ -4201,25 +4949,25 @@ function renderSavedSoups() {
 
     card.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 6px;">
-        <p style="margin: 0; font-weight: bold; font-size: 1rem; color: #2c3e50; line-height: 1.2;">
-          ${soup.name} <span style="font-weight: normal; color: #666; font-size: 0.9rem;">(Created at ${formattedTime})</span>
+        <p style="margin: 0; font-weight: bold; font-size: 1rem; color: var(--heading); line-height: 1.2;">
+          ${soup.name} <span style="font-weight: normal; color: var(--text-4); font-size: 0.9rem;">(Created at ${formattedTime})</span>
         </p>
-        <p style="margin: 0; font-size: 0.9rem; color: #444; word-break: break-word; line-height: 1.4;">
+        <p style="margin: 0; font-size: 0.9rem; color: var(--text-3); word-break: break-word; line-height: 1.4;">
           <strong>Ingredients:</strong> ${ingredientSummary}
         </p>
         <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-          <label style="font-size: 0.9rem; font-weight: bold; color: #444; line-height: 1; margin: 0;">Time Consumed:</label>
+          <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-3); line-height: 1; margin: 0;">Time Consumed:</label>
           <input type="time" 
                  class="soup-consumed-time" 
                  data-index="${index}" 
                  value="${currentConsumedTime}" 
-                 style="padding: 4px 8px; font-size: 0.9rem; border: 1px solid #ccc; border-radius: 4px; height: 32px; box-sizing: border-box;" />
+                 style="padding: 4px 8px; font-size: 0.9rem; border: 1px solid var(--border-strong); border-radius: 4px; height: 2rem; box-sizing: border-box;" />
         </div>
       </div>
       <!-- Action Buttons -->
       <div style="position: absolute; top: 10px; right: 10px; display: flex; gap: 4px;">
-        <button type="button" onclick="window.editSoup(${index})" title="Edit Soup" style="padding: 4px 8px; background: #3498db; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;">Edit</button>
-        <button type="button" onclick="window.removeSoup(${index})" title="Delete Soup" style="width: 26px; height: 26px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; padding: 0;">✕</button>
+        <button type="button" onclick="window.editSoup(${index})" title="Edit Soup" style="padding: 4px 8px; background: var(--button); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;">Edit</button>
+        <button type="button" onclick="window.removeSoup(${index})" title="Delete Soup" style="width: 1.625rem; height: 1.625rem; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; padding: 0;">✕</button>
       </div>
     `;
 
@@ -4245,6 +4993,10 @@ window.editSoup = function(index) {
 
   // Populate grid inputs with soup ingredients
   soup.ingredients.forEach(ing => {
+    const inGrid = Array.from(document.querySelectorAll("#foods-grid input[name='food-check']")).some(cb => cb.value === ing.name);
+    if (!inGrid) {
+      document.getElementById("foods-grid").appendChild(createFoodRowElement(ing.name, ing.unit, "", false, !!ing.isHighlighted));
+    }
     document.querySelectorAll("#foods-grid .food-row").forEach(row => {
       const checkbox = row.querySelector("input[type='checkbox']");
       const amountInput = row.querySelector("input[name='food-amount'], input[type='text'], input[type='number']");
@@ -4278,7 +5030,10 @@ function clearGridSelection() {
     if (amountInput) amountInput.value = "";
   });
   if (typeof soupNameInput !== "undefined" && soupNameInput) soupNameInput.value = "";
-  if (typeof soupTimeInput !== "undefined" && soupTimeInput) soupTimeInput.value = "";
+  if (typeof soupTimeInput !== "undefined" && soupTimeInput) {
+    soupTimeInput.value = "";
+    delete soupTimeInput.dataset.clearedByUser;
+  }
 }
 
 // Separate helper to fully reset edit state back to default
@@ -4326,7 +5081,7 @@ saveSoupBtn.addEventListener("click", () => {
   }
 
   const soupName = soupNameInput.value.trim() || `Soup ${loggedSoups.length + 1}`;
-  const createdTime = soupTimeInput?.value || document.getElementById("log-time")?.value || "";
+  const createdTime = soupTimeInput?.value || currentTimeValue();
 
   // Check if we are updating an existing entry
   if (editingSoupIndex !== null && loggedSoups[editingSoupIndex]) {
@@ -4357,7 +5112,7 @@ function renderHandwashRows() {
 
   const bmRows = document.querySelectorAll(".bm-row");
   if (bmRows.length === 0) {
-    container.innerHTML = `<p style="font-size: 0.85rem; color: #888; margin: 0;">No bowel movements logged yet.</p>`;
+    container.innerHTML = `<p style="font-size: 0.85rem; color: var(--text-5); margin: 0;">No bowel movements logged yet.</p>`;
     return;
   }
 
@@ -4369,17 +5124,19 @@ function renderHandwashRows() {
     div.className = "bm-handwash-row";
     div.style.cssText = "display: flex; align-items: center; gap: 16px; font-size: 0.85rem;";
     div.innerHTML = `
-      <span style="color: #555; min-width: 130px; line-height: 1;">${timeVal}:</span>
+      <span style="color: var(--text-3); min-width: 8.125rem; line-height: 1;">${timeVal}:</span>
       <div style="display: flex; align-items: center; gap: 16px;">
         <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0; line-height: 1;">
-          <input type="radio" name="handwash_bm_${index}" value="yes" style="margin: 0; vertical-align: middle;" /> Yes
+          <input type="radio" name="handwash_bm_${index}" value="yes" ${row.dataset.handwash === "yes" ? "checked" : ""} style="margin: 0; vertical-align: middle;" /> Yes
         </label>
         <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0; line-height: 1;">
-          <input type="radio" name="handwash_bm_${index}" value="no" style="margin: 0; vertical-align: middle;" /> No
+          <input type="radio" name="handwash_bm_${index}" value="no" ${row.dataset.handwash === "no" ? "checked" : ""} style="margin: 0; vertical-align: middle;" /> No
         </label>
       </div>
       <br>
     `;
+    // Remember the answer on the bowel movement, so adding or removing others keeps it
+    div.addEventListener("change", (e) => { row.dataset.handwash = e.target.value; });
     container.appendChild(div);
   });
 }
@@ -4497,11 +5254,12 @@ function renderSleepCalendar(startDate, endDate, records) {
 
 
 function createMedRow(sectionPrefix, initialData = {}) {
+  initialData = escapeHtml(initialData);
   const row = document.createElement("div");
   row.className = `${sectionPrefix}-row dynamic-med-row`;
   row.setAttribute("data-section", sectionPrefix);
   
-  row.style.cssText = "display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 30px; gap: 10px; align-items: center; width: 100%;";
+  row.style.cssText = "display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 1.875rem; gap: 10px; align-items: center; width: 100%;";
 
   const state = initialData.active || "checked";
   let btnIcon = "✓";
@@ -4516,18 +5274,18 @@ function createMedRow(sectionPrefix, initialData = {}) {
   }
 
   row.innerHTML = `
-    <input type="text" class="${sectionPrefix}-name med-name" placeholder="Name" value="${initialData.name || ''}" style="padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
-    <input type="text" class="${sectionPrefix}-dosage med-dosage" placeholder="" value="${initialData.dosage || ''}" style="padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
+    <input type="text" class="${sectionPrefix}-name med-name" placeholder="Name" value="${initialData.name || ''}" style="padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
+    <input type="text" class="${sectionPrefix}-dosage med-dosage" placeholder="" value="${initialData.dosage || ''}" style="padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
     
     <div style="display: flex; justify-content: center; align-items: center;">
-      <button type="button" class="${sectionPrefix}-active-toggle med-toggle" data-state="${state}" style="background: ${btnBg}; color: white; border: none; border-radius: 4px; width: 26px; height: 26px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; padding: 0; margin: 0;">
+      <button type="button" class="${sectionPrefix}-active-toggle med-toggle" data-state="${state}" style="background: ${btnBg}; color: white; border: none; border-radius: 4px; width: 1.625rem; height: 1.625rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; padding: 0; margin: 0;">
         ${btnIcon}
       </button>
     </div>
 
-    <input type="text" class="${sectionPrefix}-notes med-notes" placeholder="Notes..." value="${initialData.notes || ''}" style="padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
+    <input type="text" class="${sectionPrefix}-notes med-notes" placeholder="Notes..." value="${initialData.notes || ''}" style="padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; width: 100%; box-sizing: border-box; margin: 0;" />
     
-    <button type="button" class="remove-med-btn" style="background: #e74c3c; color: white; border: none; border-radius: 4px; height: 28px; width: 30px; font-size: 0.8rem; cursor: pointer; margin: 0; display: flex; align-items: center; justify-content: center;">✕</button>
+    <button type="button" class="remove-med-btn" style="background: #e74c3c; color: white; border: none; border-radius: 4px; height: 1.75rem; width: 1.875rem; font-size: 0.8rem; cursor: pointer; margin: 0; display: flex; align-items: center; justify-content: center;">✕</button>
   `;
 
   return row;
@@ -4556,15 +5314,25 @@ document.addEventListener("click", (e) => {
       btn.setAttribute("data-state", "checked");
       btn.style.background = "#27ae60";
       btn.textContent = "✓";
+      fillEntryTime(getEntryTimeInput(btn));
     }
   }
 });
 
 
-// Fetch persistent meds from user's subcollection
-export async function loadUserMedications() {
+// Default med lists. Each load gets a number, so a slow one can't add its rows to a form
+// that has since been reset or filled from a saved log.
+let medLoadNumber = 0;
+let medLoad = Promise.resolve(false); // resolves to true once the saved lists were read
+
+export function loadUserMedications() {
+  medLoad = readUserMedications(++medLoadNumber);
+  return medLoad;
+}
+
+async function readUserMedications(loadNumber) {
   const user = currentUser || auth.currentUser;
-  if (!user) return;
+  if (!user) return false;
 
   const morningList = document.getElementById("morning-meds-list");
   const eveningList = document.getElementById("evening-meds-list");
@@ -4577,6 +5345,7 @@ export async function loadUserMedications() {
   try {
     const docRef = doc(db, "users", user.uid, "logs", "medication_settings");
     const docSnap = await getDoc(docRef);
+    if (loadNumber !== medLoadNumber) return false;
 
     if (docSnap.exists()) {
       const data = docSnap.data();
@@ -4615,8 +5384,10 @@ export async function loadUserMedications() {
         });
       }
     }
+    return true;
   } catch (err) {
     console.error("Error loading persistent medication settings:", err);
+    return false;
   }
 }
 
@@ -4624,6 +5395,10 @@ export async function loadUserMedications() {
 export async function saveMedicationsToFirebase() {
   const user = auth.currentUser;
   if (!user) return;
+
+  // While an old log is open the rows are that log's, not the defaults. And if the saved
+  // lists couldn't be read, saving now would replace them with only what's on screen.
+  if (editingDocIdInput.value || !(await medLoad) || editingDocIdInput.value || auth.currentUser !== user) return;
 
   const parseMasterRows = (prefix) => {
     const list = [];
@@ -4651,6 +5426,25 @@ export async function saveMedicationsToFirebase() {
   }
 }
 
+
+// A med added while editing an old log joins the defaults; nothing else there changes
+async function addMedToDefaults(row) {
+  const user = auth.currentUser;
+  const name = row.querySelector(".med-name").value.trim();
+  if (!user || !name) return;
+  const active = row.querySelector(".med-toggle").dataset.state;
+  const key = { "morning-med": "morningMeds", "evening-med": "eveningMeds", "bedtime-med": "bedtimeMeds" }[row.dataset.section];
+
+  try {
+    const ref = doc(db, "users", user.uid, "logs", "medication_settings");
+    const snap = await getDoc(ref);
+    const list = (snap.exists() && snap.data()[key]) || [];
+    if (list.some(med => med.name.trim().toLowerCase() === name.toLowerCase())) return;
+    await setDoc(ref, { [key]: [...list, { name, active }] }, { merge: true });
+  } catch (err) {
+    console.error("Error adding medication to defaults:", err);
+  }
+}
 
 document.addEventListener("DOMContentLoaded", () => {
   // Add Medication Button Listeners
@@ -4680,9 +5474,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Handle Input Changes & Removals
   document.addEventListener("change", (e) => {
-    if (e.target.closest(".dynamic-med-row")) {
-      saveMedicationsToFirebase();
-    }
+    const row = e.target.closest(".dynamic-med-row");
+    if (!row) return;
+    if (!editingDocIdInput.value) saveMedicationsToFirebase();
+    else if (e.target.classList.contains("med-name")) addMedToDefaults(row);
   });
 
   document.addEventListener("click", (e) => {
@@ -4693,6 +5488,7 @@ document.addEventListener("DOMContentLoaded", () => {
         saveMedicationsToFirebase();
       }
     }
+    if (e.target.classList.contains("med-toggle")) saveMedicationsToFirebase();
   });
 });
 

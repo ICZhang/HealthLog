@@ -22,33 +22,34 @@
       <input type="email" id="email" placeholder="Email Address" required />
       <input type="password" id="password" placeholder="Password" required />
       
-      <div style="display: flex; justify-content: space-between; align-items: center; margin: 4px 0 12px 0; font-size: 0.85rem; color: #666;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin: 4px 0 12px 0; font-size: 0.85rem; color: var(--text-4);">
         <div style="display: flex; align-items: center;">
           <input type="checkbox" id="show-password" style="width: auto; margin: 0 6px 0 0; cursor: pointer;" />
           <label for="show-password" style="margin: 0; cursor: pointer; user-select: none;">Show Password</label>
         </div>
-        <span id="forgot-password-link" style="color: #4A90E2; cursor: pointer; text-decoration: underline;">Forgot Password?</span>
+        <button type="button" id="forgot-password-link">Forgot Password?</button>
       </div>
   
       <button type="submit" id="auth-btn">Sign In</button>
     </form>
-    <div id="error-msg" style="color: #e74c3c; margin-top: 8px; font-size: 0.85rem;"></div>
+    <div id="error-msg" role="status"></div>
   
     <p class="toggle-text" id="toggle-wrapper" style="margin-top: 12px;">
-      Don't have an account? <span class="toggle-link" id="toggle-auth" style="color: #4A90E2; cursor: pointer; text-decoration: underline;">Sign Up</span>
+      Don't have an account? <span class="toggle-link" id="toggle-auth" style="color: var(--link); cursor: pointer; text-decoration: underline;">Sign Up</span>
     </p>
   </div>
 
   <!-- Dashboard App UI -->
 <div class="card hidden" id="dashboard">
     <h2>Evan's Daily Care Log</h2>
-    <p style="font-size: 0.85rem; color: #666;">Logged in as: <strong id="user-email"></strong></p>
+    <p style="font-size: 0.85rem; color: var(--text-4);">Logged in as: <strong id="user-email"></strong></p>
   
     <!-- Navigation Tabs -->
-    <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 20px;">
-        <button id="tab-new-btn" type="button" style="width: calc(50% - 5px); background-color: #4A90E2; color: white;">New Entry</button>
-        <button id="tab-past-btn" type="button" style="width: calc(50% - 5px); background-color: #888; color: white;">Past Records</button>
-        <button id="open-analytics-btn" type="button" style="width: calc(50% - 5px); background-color: #888; color: white;">📊View Analytics</button>
+    <div id="dashboard-nav" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 20px;">
+        <button id="tab-new-btn" type="button" style="width: calc(50% - 5px); background-color: var(--button); color: white;">New Entry</button>
+        <button id="tab-past-btn" type="button" style="width: calc(50% - 5px); background-color: var(--neutral); color: white;">Past Records</button>
+        <button id="open-analytics-btn" type="button" style="width: calc(50% - 5px); background-color: var(--neutral); color: white;">📊View Analytics</button>
+        <button id="open-settings-btn" type="button" style="width: calc(50% - 5px); background-color: var(--neutral); color: white;">⚙️Settings</button>
     </div>
   
 <!-- SECTION 1: CARE LOG FORM -->
@@ -56,7 +57,14 @@
     <form id="log-form">
       <!-- Hidden input to track document ID during edit mode -->
       <input type="hidden" id="editing-doc-id" value="" />
-      <h4 style="font-weight: normal;">If no time is inputted for the boxes below, it will default to the current time.</h4>
+      <div id="reorder-bar">
+        <p>Drag sections up or down, then save. You can also use the arrow keys on a handle.</p>
+        <div class="reorder-actions">
+          <button type="button" id="save-order-btn">Save Order</button>
+          <button type="button" id="cancel-order-btn" style="background-color: var(--neutral);">Cancel</button>
+        </div>
+      </div>
+      <h4 style="font-weight: normal;">When you add or edit an entry below, its empty time fills in with the current time. You can still change it.</h4>
       <!-- Date & Time Header -->
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
@@ -69,7 +77,8 @@
         </div>
     </div>
   
-      <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="bm" data-title="BM (Bowel Movements)">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
   
       <!-- Bowel Movements (Starts with 2 Rows) -->
       <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -79,21 +88,23 @@
       <div id="bm-container" style="margin-top: 10px;">
         <!-- JavaScript will auto-render 2 initial BM rows here -->
       </div>
+    </div>
   
-      <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="water" data-title="Warm Water">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
       <!-- Warm Water Section -->
       <div class="form-section">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <h3 style="margin: 0;">Warm Water</h3>
-          <button type="button" id="add-water-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Water</button>
+          <button type="button" id="add-water-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Water</button>
         </div>
         
         <!-- Column Headers -->
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-          <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1; text-align: left;">Cups</span>
-          <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-          <span style="width: 32px; flex-shrink: 0;"></span>
+          <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1; text-align: left;">Cups</span>
+          <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+          <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
       
         <div id="water-container"></div>
@@ -101,11 +112,13 @@
       <br>
       <div class="goal-setting-container" style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
         <label for="water-goal-input" style="font-weight: bold; margin: 0;">Water Daily Goal (Cups):</label>
-        <input type="number" id="water-goal-input" placeholder="8" style="width: 100px; margin: 0;" min="0" />
+        <input type="number" id="water-goal-input" placeholder="8" style="width: 6.25rem; margin: 0;" min="0" />
         <button type="button" id="set-water-goal-btn" class="btn btn-sm btn-primary" style="margin: 0;">Reset Goal</button>
       </div>
+    </div>
 
-      <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="medicine" data-title="Medicine">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
       <!-- MEDICINE CONTAINER -->
       <details id="medicine-details">
@@ -114,20 +127,20 @@
     <div class="form-section" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0;">Cromolyn Doses & Other Meds</h3>
-        <button type="button" id="add-cromolyn-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Med</button>
+        <button type="button" id="add-cromolyn-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Med</button>
         </div>
         
         <!-- Column Headers -->
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Medicine Name</span>
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-        <span style="width: 32px; flex-shrink: 0;"></span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Medicine Name</span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+        <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
     
         <div id="cromolyn-container"></div>
     </div>
 
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
     <!-- MORNING MEDS SECTION -->
     <div class="meds-container" style="margin-bottom: 24px; width: 100%;">
@@ -136,24 +149,24 @@
       <br>
       <!-- 2. Controls Row (Flex Parent Aligns Baseline Differences) -->
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
-        <span style="font-weight: bold; font-size: 0.85rem; color: #555; white-space: nowrap;">
+        <span style="font-weight: bold; font-size: 0.85rem; color: var(--text-3); white-space: nowrap;">
           Time Taken:
         </span>
 
         <!-- Wrapper forces exact vertical center for both input and button -->
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input type="time" id="morning-meds-time" style="padding: 0 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; height: 34px; line-height: 34px; box-sizing: border-box; margin: 0;" />
+          <input type="time" id="morning-meds-time" style="padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; height: 2.125rem; line-height: 2.125rem; box-sizing: border-box; margin: 0;" />
 
-          <button type="button" id="add-morning-med-btn" style="background: #4A90E2; color: white; border: none; padding: 0 14px; height: 34px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
+          <button type="button" id="add-morning-med-btn" style="background: var(--button); color: white; border: none; padding: 0 14px; height: 2.125rem; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
             + Add Med
           </button>
         </div>
       </div>
 
       <!-- 3. Inner Content Box -->
-      <div class="meds-section" style="padding: 16px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; width: 100%; box-sizing: border-box;">
+      <div class="meds-section" style="padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); width: 100%; box-sizing: border-box;">
         <!-- Column Header Labels -->
-        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 30px; gap: 10px; font-weight: bold; font-size: 0.85rem; color: #555; margin-bottom: 10px; align-items: center;">
+        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 1.875rem; gap: 10px; font-weight: bold; font-size: 0.85rem; color: var(--text-3); margin-bottom: 10px; align-items: center;">
           <div>Name</div>
           <div>Dosage</div>
           <div style="text-align: center;">Status</div>
@@ -175,24 +188,24 @@
       <br>
       <!-- 2. Controls Row (Flex Parent Aligns Baseline Differences) -->
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
-        <span style="font-weight: bold; font-size: 0.85rem; color: #555; white-space: nowrap;">
+        <span style="font-weight: bold; font-size: 0.85rem; color: var(--text-3); white-space: nowrap;">
           Time Taken:
         </span>
 
         <!-- Wrapper forces exact vertical center for both input and button -->
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input type="time" id="evening-meds-time" style="padding: 0 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; height: 34px; line-height: 34px; box-sizing: border-box; margin: 0;" />
+          <input type="time" id="evening-meds-time" style="padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; height: 2.125rem; line-height: 2.125rem; box-sizing: border-box; margin: 0;" />
 
-          <button type="button" id="add-evening-med-btn" style="background: #4A90E2; color: white; border: none; padding: 0 14px; height: 34px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
+          <button type="button" id="add-evening-med-btn" style="background: var(--button); color: white; border: none; padding: 0 14px; height: 2.125rem; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
             + Add Med
           </button>
         </div>
       </div>
 
       <!-- 3. Inner Content Box -->
-      <div class="meds-section" style="padding: 16px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; width: 100%; box-sizing: border-box;">
+      <div class="meds-section" style="padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); width: 100%; box-sizing: border-box;">
         <!-- Column Header Labels -->
-        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 30px; gap: 10px; font-weight: bold; font-size: 0.85rem; color: #555; margin-bottom: 10px; align-items: center;">
+        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 1.875rem; gap: 10px; font-weight: bold; font-size: 0.85rem; color: var(--text-3); margin-bottom: 10px; align-items: center;">
           <div>Name</div>
           <div>Dosage</div>
           <div style="text-align: center;">Status</div>
@@ -214,24 +227,24 @@
       <br>
       <!-- 2. Controls Row (Flex Parent Aligns Baseline Differences) -->
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
-        <span style="font-weight: bold; font-size: 0.85rem; color: #555; white-space: nowrap;">
+        <span style="font-weight: bold; font-size: 0.85rem; color: var(--text-3); white-space: nowrap;">
           Time Taken:
         </span>
 
         <!-- Wrapper forces exact vertical center for both input and button -->
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input type="time" id="bedtime-meds-time" style="padding: 0 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; height: 34px; line-height: 34px; box-sizing: border-box; margin: 0;" />
+          <input type="time" id="bedtime-meds-time" style="padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 0.85rem; height: 2.125rem; line-height: 2.125rem; box-sizing: border-box; margin: 0;" />
 
-          <button type="button" id="add-bedtime-med-btn" style="background: #4A90E2; color: white; border: none; padding: 0 14px; height: 34px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
+          <button type="button" id="add-bedtime-med-btn" style="background: var(--button); color: white; border: none; padding: 0 14px; height: 2.125rem; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; box-sizing: border-box; white-space: nowrap; margin: 0;">
             + Add Med
           </button>
         </div>
       </div>
 
       <!-- 3. Inner Content Box -->
-      <div class="meds-section" style="padding: 16px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; width: 100%; box-sizing: border-box;">
+      <div class="meds-section" style="padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); width: 100%; box-sizing: border-box;">
         <!-- Column Header Labels -->
-        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 30px; gap: 10px; font-weight: bold; font-size: 0.85rem; color: #555; margin-bottom: 10px; align-items: center;">
+        <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr 2fr 1.875rem; gap: 10px; font-weight: bold; font-size: 0.85rem; color: var(--text-3); margin-bottom: 10px; align-items: center;">
           <div>Name</div>
           <div>Dosage</div>
           <div style="text-align: center;">Status</div>
@@ -246,45 +259,49 @@
       </div>
     </div>
 
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
     <!-- Herbal Meds Section -->
     <div class="form-section">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
       <h3 style="margin: 0;">Herbal Meds</h3>
-      <button type="button" id="add-herbal-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Herbal Med</button>
+      <button type="button" id="add-herbal-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Herbal Med</button>
       </div>
       
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-      <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Medicine Name</span>
-      <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-      <span style="width: 32px; flex-shrink: 0;"></span>
+      <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Medicine Name</span>
+      <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+      <span style="width: 2rem; flex-shrink: 0;"></span>
       </div>
   
       <div id="herbal-container"></div>
   </div>
 
       </details>
+    </div>
 
-  <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="enteragram" data-title="Enteragram">
+  <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
     
     <!-- Enteragram Section -->
     <div class="form-section" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0;">Enteragram</h3>
-        <button type="button" id="add-enteragram-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Enteragram</button>
+        <button type="button" id="add-enteragram-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Enteragram</button>
         </div>
     
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Dose</span>
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-        <span style="width: 32px; flex-shrink: 0;"></span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Dose</span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+        <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
     
         <div id="enteragram-container"></div>
     </div>
+    </div>
   
-      <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="formula" data-title="Formula">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
         <!-- Formula Section -->
         <div class="form-section">
@@ -295,9 +312,9 @@
         
             <!-- Header Labels -->
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-            <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1; white-space: nowrap;">Amount in scoops</span>
-            <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-            <span style="width: 32px; flex-shrink: 0;"></span>
+            <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1; white-space: nowrap;">Amount in scoops</span>
+            <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+            <span style="width: 2rem; flex-shrink: 0;"></span>
             </div>
         
             <!-- Dynamic Container -->
@@ -306,11 +323,13 @@
         <br>
         <div class="goal-setting-container" style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
             <label for="formula-goal-input" style="font-weight: bold; margin: 0;">Formula Daily Goal (Scoops):</label>
-            <input type="number" id="formula-goal-input" placeholder="80" style="width: 100px; margin: 0;" min="0" />
+            <input type="number" id="formula-goal-input" placeholder="80" style="width: 6.25rem; margin: 0;" min="0" />
             <button type="button" id="set-formula-goal-btn" class="btn btn-sm btn-primary" style="margin: 0;">Reset Goal</button>
         </div>
+    </div>
 
-        <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="solid-foods" data-title="Enzymes, Solid Foods, &amp; Meals">
+        <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
   
       <!-- Enzymes, Solid Foods & Meals -->
       <details id="solid-foods-details">
@@ -343,11 +362,11 @@
 
 <strong>Add Enzyme:</strong>
 <div style="display: flex; gap: 8px; width: 100%; margin: 8px 0;">
-  <input type="text" id="new-enzyme-input" placeholder="New enzyme name..." style="flex: 1; height: 36px; padding: 0 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
+  <input type="text" id="new-enzyme-input" placeholder="New enzyme name..." style="flex: 1; height: 2.25rem; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
 </div>
 <div style="display: flex; gap: 8px; margin-bottom: 8px; width: 100%;">
-  <button type="button" id="add-custom-enzyme-btn" style="flex: 1; min-height: 42px; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.9rem; margin: 0;">+ Add Enzyme</button>
-  <button type="button" id="remove-selected-enzyme-btn" style="flex: 1; min-height: 42px; padding: 6px 8px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; line-height: 1.1; margin: 0;">Remove Selected New Enzyme</button>
+  <button type="button" id="add-custom-enzyme-btn" style="flex: 1; min-height: 2.625rem; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.9rem; margin: 0;">+ Add Enzyme</button>
+  <button type="button" id="remove-selected-enzyme-btn" style="flex: 1; min-height: 2.625rem; padding: 6px 8px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; line-height: 1.1; margin: 0;">Remove Selected New Enzyme</button>
 </div>
 <h4 style="font-weight: normal; margin-top: 0; margin-bottom: 15px;">Original enzymes are permanent. Removal only applies to enzymes you've added.</h4>
 
@@ -355,25 +374,25 @@
     <div style="display: flex; flex-direction: column; width: 100%; margin-bottom: 16px;">
         <!-- Inputs Row -->
         <div style="display: flex; gap: 8px; width: 100%; justify-content: center;">
-          <input type="text" id="new-food-input" placeholder="New food item name..." style="flex: 2; height: 36px; padding: 0 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
-          <input type="text" id="new-food-unit" placeholder="Unit (e.g. T, C)" style="flex: 1; height: 36px; padding: 0 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
+          <input type="text" id="new-food-input" placeholder="New food item name..." style="flex: 2; height: 2.25rem; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
+          <input type="text" id="new-food-unit" placeholder="Unit (e.g. T, C)" style="flex: 1; height: 2.25rem; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box; font-size: 0.95rem; margin: 0;" />
         </div>
       
         <!-- Button Row -->
-        <button type="button" id="add-custom-food-btn" style="width: 100%; height: 36px; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.95rem; margin: 10px 0 16px 0;">+ Add Food</button>
+        <button type="button" id="add-custom-food-btn" style="width: 100%; height: 2.25rem; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.95rem; margin: 10px 0 16px 0;">+ Add Food</button>
     </div>
 
     <strong>Foods & Amounts:</strong>
-    <div style="display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; background-color: #f8f9fa; padding: 6px 10px; border-radius: 6px; border: 1px solid #e9ecef; margin-bottom: 12px; font-size: 0.85rem; color: #555;">
-      <span><strong style="color: #222;">T</strong> = tablespoon</span>
-      <span style="color: #ccc;">|</span>
-      <span><strong style="color: #222;">t</strong> = teaspoon</span>
-      <span style="color: #ccc;">|</span>
-      <span><strong style="color: #222;">L</strong> = leaf</span>
-      <span style="color: #ccc;">|</span>
-      <span><strong style="color: #222;">C</strong> = cup</span>
-      <span style="color: #ccc;">|</span>
-      <span><strong style="color: #222;">P</strong> = pod</span>
+    <div style="display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; background-color: var(--surface-2); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 12px; font-size: 0.85rem; color: var(--text-3);">
+      <span><strong style="color: var(--text-2);">T</strong> = tablespoon</span>
+      <span style="color: var(--border-strong);">|</span>
+      <span><strong style="color: var(--text-2);">t</strong> = teaspoon</span>
+      <span style="color: var(--border-strong);">|</span>
+      <span><strong style="color: var(--text-2);">L</strong> = leaf</span>
+      <span style="color: var(--border-strong);">|</span>
+      <span><strong style="color: var(--text-2);">C</strong> = cup</span>
+      <span style="color: var(--border-strong);">|</span>
+      <span><strong style="color: var(--text-2);">P</strong> = pod</span>
     </div>
     <div style="margin-top: 8px;" id="foods-grid">
       <div class="food-row">
@@ -522,18 +541,18 @@
   </div>
 
     <div style="display: flex; gap: 8px; margin-top: 12px; width: 100%;">
-      <button type="button" id="toggle-highlight-btn" style="flex: 1; min-height: 42px; padding: 6px 8px; background: #f39c12; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; text-align: center;">Toggle Highlight</button>
-      <button type="button" id="remove-selected-food-btn" style="flex: 1; min-height: 42px; padding: 6px 8px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.1;">Remove Selected New Food</button>
+      <button type="button" id="toggle-highlight-btn" style="flex: 1; min-height: 2.625rem; padding: 6px 8px; background: #f39c12; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; text-align: center;">Toggle Highlight</button>
+      <button type="button" id="remove-selected-food-btn" style="flex: 1; min-height: 2.625rem; padding: 6px 8px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.1;">Remove Selected New Food</button>
     </div>
     <h4 style="font-weight: normal;">Original foods are permanent. Custom highlights and removals only apply to foods you've added.</h4>
 
     <!-- Soup Saver Action Bar -->
-  <div style="background-color: #f0f4f8; border: 1px solid #d0dbe5; padding: 12px; border-radius: 6px; margin-top: 12px;">
+  <div style="background-color: var(--surface-3); border: 1px solid var(--border); padding: 12px; border-radius: 6px; margin-top: 12px;">
     <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-        <input type="text" id="soup-name-input" placeholder="Soup Name (e.g., Lunch Soup)" style="flex: 2; min-width: 140px; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;" />
-        <input type="time" id="soup-time-input" style="flex: 1; min-width: 100px; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;" />
+        <input type="text" id="soup-name-input" placeholder="Soup Name (e.g., Lunch Soup)" style="flex: 2; min-width: 8.75rem; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 4px;" />
+        <input type="time" id="soup-time-input" style="flex: 1; min-width: 8.125rem; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 4px;" />
     </div>
-    <button type="button" id="save-soup-btn" style="width: 100%; height: 38px; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.9rem;">+ Create Soup Entry</button>
+    <button type="button" id="save-soup-btn" style="width: 100%; height: 2.375rem; background: #2ecc71; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 0.9rem;">+ Create Soup Entry</button>
   </div>
 
   <!-- Logged Soups Container -->
@@ -546,14 +565,16 @@
 
   </details>
   <br>
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    </div>
+    <div class="log-section" data-section="self-care" data-title="Self-Care">
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
     <h3 style="margin: 0;">Self-Care</h3>
-    <div class="section-card" id="self-care-section" style="background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 14px; margin-bottom: 16px;">
+    <div class="section-card" id="self-care-section" style="background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 14px; margin-bottom: 16px;">
       
       <!-- Brush Teeth -->
       <div style="margin-bottom: 12px; display: flex; align-items: center; gap: 16px;">
-        <span style="font-weight: bold; font-size: 0.9rem; min-width: 140px; line-height: 1;">Brush Teeth:</span>
+        <span style="font-weight: bold; font-size: 0.9rem; min-width: 8.75rem; line-height: 1;">Brush Teeth:</span>
         <div style="display: flex; align-items: center; gap: 16px;">
           <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; line-height: 1;">
             <input type="checkbox" id="sc-brush-morning" style="margin: 0; vertical-align: middle;" /> Morning
@@ -566,9 +587,9 @@
       <br>
       <!-- Floss Teeth -->
       <div style="margin-bottom: 12px; display: flex; align-items: center; gap: 16px;">
-        <span style="font-weight: bold; font-size: 0.9rem; min-width: 140px; line-height: 1;">Floss Teeth:</span>
+        <span style="font-weight: bold; font-size: 0.9rem; min-width: 8.75rem; line-height: 1;">Floss Teeth:</span>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <select id="sc-floss-select" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px; height: 30px;">
+          <select id="sc-floss-select" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px; height: 1.875rem;">
             <option value="">-- Select Time --</option>
             <option value="Morning">Morning</option>
             <option value="After Breakfast">After Breakfast</option>
@@ -578,7 +599,7 @@
             <option value="Evening">Evening</option>
             <option value="Other">Other</option>
           </select>
-          <input type="text" id="sc-floss-other-input" placeholder="Specify time..." style="display: none; width: 140px; padding: 4px 8px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px; height: 30px; box-sizing: border-box;" />
+          <input type="text" id="sc-floss-other-input" placeholder="Specify time..." style="display: none; width: 8.75rem; padding: 4px 8px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px; height: 1.875rem; box-sizing: border-box;" />
         </div>
       </div>
       <br>
@@ -586,45 +607,47 @@
       <div style="margin-bottom: 12px;">
         <span style="font-weight: bold; font-size: 0.9rem; display: block; margin-bottom: 8px;">Wash hands after BM:</span>
         <div id="bm-handwash-container" style="display: flex; flex-direction: column; gap: 8px; padding-left: 8px;">
-          <p style="font-size: 0.85rem; color: #888; margin: 0;">No bowel movements logged yet.</p>
+          <p style="font-size: 0.85rem; color: var(--text-5); margin: 0;">No bowel movements logged yet.</p>
         </div>
       </div>
       <br>
       <!-- Walk -->
       <div style="margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <span style="font-weight: bold; font-size: 0.9rem; min-width: 140px; line-height: 1;">Walk:</span>
+        <span style="font-weight: bold; font-size: 0.9rem; min-width: 8.75rem; line-height: 1;">Walk:</span>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input type="text" id="sc-walk-minutes" placeholder="0" style="width: 70px; padding: 4px 6px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; height: 30px; margin: 0;" />
-          <span style="font-size: 0.85rem; color: #555; line-height: 1;">minutes <span style="color: #777; font-size: 0.8rem;">(At least 30 min.)</span></span>
+          <input type="text" id="sc-walk-minutes" placeholder="0" style="width: 4.375rem; padding: 4px 6px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box; height: 1.875rem; margin: 0;" />
+          <span style="font-size: 0.85rem; color: var(--text-3); line-height: 1;">minutes <span style="color: var(--text-4); font-size: 0.8rem;">(At least 30 min.)</span></span>
         </div>
       </div>
       <br>
       <div class="goal-setting-container" style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
         <label for="walk-goal-input" style="font-weight: bold; margin: 0;">Walk Daily Goal (Mins):</label>
-        <input type="number" id="walk-goal-input" placeholder="30" style="width: 100px; margin: 0;" min="0" />
+        <input type="number" id="walk-goal-input" placeholder="30" style="width: 6.25rem; margin: 0;" min="0" />
         <button type="button" id="set-walk-goal-btn" class="btn btn-sm btn-primary" style="margin: 0;">Reset Goal</button>
       </div>
 
       <br>
       <!-- Sleep -->
       <div style="display: flex; align-items: center; gap: 8px;">
-        <span style="font-weight: bold; font-size: 0.9rem; min-width: 140px; line-height: 1;">Sleep:</span>
+        <span style="font-weight: bold; font-size: 0.9rem; min-width: 8.75rem; line-height: 1;">Sleep:</span>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input type="text" id="sc-sleep-hours" placeholder="0" style="width: 70px; padding: 4px 6px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; height: 30px; margin: 0;" />
-          <span style="font-size: 0.85rem; color: #555; line-height: 1;">hours</span>
+          <input type="text" id="sc-sleep-hours" placeholder="0" style="width: 4.375rem; padding: 4px 6px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box; height: 1.875rem; margin: 0;" />
+          <span style="font-size: 0.85rem; color: var(--text-3); line-height: 1;">hours</span>
         </div>
       </div>
       <br>
       <div class="goal-setting-container" style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
         <label for="sleep-goal-input" style="font-weight: bold; margin: 0;">Sleep Daily Goal (Hours):</label>
-        <input type="number" id="sleep-goal-input" placeholder="8" style="width: 100px; margin: 0;" min="0" step="0.5" />
+        <input type="number" id="sleep-goal-input" placeholder="8" style="width: 6.25rem; margin: 0;" min="0" step="0.5" />
         <button type="button" id="set-sleep-goal-btn" class="btn btn-sm btn-primary" style="margin: 0;">Reset Goal</button>
       </div>
     </div>
 
-    <br>
+    </div>
 
 
+    <div class="log-section" data-section="activities" data-title="Activities List">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
     <!-- Activities (Starts with 2 Rows) -->
     <div style="display: flex; justify-content: space-between; align-items: center;">
       <h3 style="margin:0;">Activities List</h3>
@@ -633,61 +656,69 @@
     <div id="activities-container" style="margin-top: 10px;">
       <!-- JavaScript will auto-render 2 initial Activity rows here -->
     </div>
+    </div>
 
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="pain" data-title="Pain Level">
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
     <!-- Pain Level Section -->
     <div class="form-section" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0;">Pain Level</h3>
-        <button type="button" id="add-pain-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Pain Log</button>
+        <button type="button" id="add-pain-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Pain Log</button>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Level</span>
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-        <span style="width: 32px; flex-shrink: 0;"></span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Level</span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+        <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
         <div id="pain-container"></div>
     </div>
+    </div>
 
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="mood" data-title="Mood">
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
     
     <!-- Mood Section -->
     <div class="form-section" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0;">Mood</h3>
-        <button type="button" id="add-mood-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Mood</button>
+        <button type="button" id="add-mood-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Mood</button>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Zone</span>
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-        <span style="width: 32px; flex-shrink: 0;"></span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Zone</span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+        <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
         <div id="mood-container"></div>
     </div>
+    </div>
     
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="behavior" data-title="Behavior">
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
 
     <!-- Behavior Section -->
     <div class="form-section" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0;">Behavior</h3>
-        <button type="button" id="add-behavior-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: #4A90E2;">+ Add Behavior</button>
+        <button type="button" id="add-behavior-btn" style="width: auto; padding: 4px 10px; font-size: 0.8rem; margin: 0; background: var(--button);">+ Add Behavior</button>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; flex: 1;">Behavior</span>
-        <span style="font-size: 0.9rem; font-weight: bold; color: #000; width: 130px; text-align: center;">Time</span>
-        <span style="width: 32px; flex-shrink: 0;"></span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); flex: 1;">Behavior</span>
+        <span style="font-size: 0.9rem; font-weight: bold; color: var(--text); width: 8.125rem; text-align: center;">Time</span>
+        <span style="width: 2rem; flex-shrink: 0;"></span>
         </div>
         <div id="behavior-container"></div>
     </div>
+    </div>
   
-      <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="summary" data-title="Day Summary">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
   
       <!-- Day Summary Section -->
     <div class="form-section">
         <h3 style="margin-bottom: 8px;">Day Summary</h3>
-        <select id="day-summary-select" style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;">
+        <select id="day-summary-select" style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box;">
         <option value="" disabled selected>Select day summary...</option>
         <option value="Very Good">Very Good</option>
         <option value="Good">Good</option>
@@ -696,27 +727,33 @@
         <option value="Very Difficult">Very Difficult</option>
         </select>
     </div>
+    </div>
     
-    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+    <div class="log-section" data-section="notes" data-title="Notes">
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
     
     <!-- Notes Section -->
     <div class="form-section">
         <h3 style="margin-bottom: 8px;">Notes</h3>
-        <textarea id="day-notes" rows="5" placeholder="Enter general notes or observations for today..." style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;"></textarea>
+        <textarea id="day-notes" rows="5" placeholder="Enter general notes or observations for today..." style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box;"></textarea>
+    </div>
     </div>
 
+    <div class="log-section" data-section="special" data-title="Special Instructions">
+      <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
     <!-- Special Instructions -->
   <div class="form-section">
     <h3 style="margin-bottom: 8px;">Special Instructions</h3>
-    <textarea id="special-instructions-input" rows="5" placeholder="Enter special instructions for today..." style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;"></textarea>
+    <textarea id="special-instructions-input" rows="5" placeholder="Enter special instructions for today..." style="width: 100%; padding: 8px; font-size: 1rem; border: 1px solid var(--border-strong); border-radius: 4px; box-sizing: border-box;"></textarea>
   </div>
+    </div>
   
       <button type="submit" id="save-log-btn">Save Care Log</button>
-      <button type="button" id="cancel-edit-btn" class="hidden logout-btn" style="background-color: #888; margin-top: 8px;">Cancel Edit</button>
+      <button type="button" id="cancel-edit-btn" class="hidden logout-btn" style="background-color: var(--neutral); margin-top: 8px;">Cancel Edit</button>
     </form>
   </div>
 
-  <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ddd;" />
+  <hr style="margin: 15px 0; border: 0; border-top: 1px solid var(--border);" />
   
     <!-- SECTION 2: PAST RECORDS VIEW -->
     <div id="section-past-records" class="hidden">
@@ -724,12 +761,12 @@
         
         <!-- Search & Filter Controls -->
         <div style="display: flex; gap: 8px; margin-bottom: 30px; flex-wrap: wrap;">
-          <input type="date" id="filter-date-input" style="flex: 1; min-width: 120px; margin: 0;" />
-          <button type="button" id="clear-filter-btn" style="width: auto; padding: 4px 10px; background: #888; margin: 0;">Clear</button>
+          <input type="date" id="filter-date-input" style="flex: 1; min-width: 7.5rem; margin: 0;" />
+          <button type="button" id="clear-filter-btn" style="width: auto; padding: 4px 10px; background: var(--neutral); margin: 0;">Clear</button>
         </div>
       
         <ul class="log-list" id="log-list">
-          <li style="color: #888; font-size: 0.9rem;">Loading entries...</li>
+          <li style="color: var(--text-5); font-size: 0.9rem;">Loading entries...</li>
         </ul>
     </div>
   
@@ -744,36 +781,85 @@
   
   <!-- Read-Only View Modal -->
     <div id="view-modal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 1000;">
-    <div style="background: #fff; width: 90%; max-width: 500px; max-height: 80vh; overflow-y: auto; padding: 20px; border-radius: 8px; position: relative;">
+    <div style="background: var(--surface); width: 90%; max-width: 31.25rem; max-height: 80vh; overflow-y: auto; padding: 20px; border-radius: 8px; position: relative;">
         <button id="close-modal-btn" type="button" class="remove-row-btn" style="position: absolute; top: 10px; right: 10px; background-color: #e74c3c; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">X</button>
       <div id="view-modal-body"></div>
     </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-box">
+        <button id="close-settings-btn" type="button" aria-label="Close settings" style="position: absolute; top: 10px; right: 10px; width: auto; margin: 0; background-color: #e74c3c; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">X</button>
+        <h3 id="settings-title">Settings</h3>
+        <p id="settings-status" role="status"></p>
+
+        <fieldset class="settings-group">
+          <legend>Text size</legend>
+          <div class="settings-options" id="text-size-options">
+            <button type="button" class="setting-option" data-setting="textSize" data-value="small">Small</button>
+            <button type="button" class="setting-option" data-setting="textSize" data-value="medium">Medium</button>
+            <button type="button" class="setting-option" data-setting="textSize" data-value="large">Large</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="settings-group">
+          <legend>Color theme</legend>
+          <div class="settings-options">
+            <button type="button" class="setting-option" data-setting="theme" data-value="light"><span class="theme-swatch" style="background: #ffffff; border-color: #4A90E2;"></span>White</button>
+            <button type="button" class="setting-option" data-setting="theme" data-value="ocean"><span class="theme-swatch" style="background: #0b6fa4; border-color: #96c0d6;"></span>Ocean blue</button>
+            <button type="button" class="setting-option" data-setting="theme" data-value="green"><span class="theme-swatch" style="background: #2f7d4f; border-color: #9fc4a8;"></span>Calm green</button>
+            <button type="button" class="setting-option" data-setting="theme" data-value="dark"><span class="theme-swatch" style="background: #000000; border-color: #b0b0b0;"></span>Black</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="settings-group">
+          <legend>Button color</legend>
+          <div class="settings-options">
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="theme"><span class="theme-swatch" style="background: var(--accent); border-color: transparent;"></span>Match theme</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="blue"><span class="theme-swatch" style="background: #2f74c9; border-color: transparent;"></span>Blue</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="teal"><span class="theme-swatch" style="background: #0f766e; border-color: transparent;"></span>Teal</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="green"><span class="theme-swatch" style="background: #2f7d4f; border-color: transparent;"></span>Green</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="purple"><span class="theme-swatch" style="background: #7450b8; border-color: transparent;"></span>Purple</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="pink"><span class="theme-swatch" style="background: #b83a74; border-color: transparent;"></span>Pink</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="orange"><span class="theme-swatch" style="background: #b85500; border-color: transparent;"></span>Orange</button>
+            <button type="button" class="setting-option" data-setting="buttonColor" data-value="slate"><span class="theme-swatch" style="background: #4f626d; border-color: transparent;"></span>Slate</button>
+          </div>
+        </fieldset>
+
+        <div class="settings-group">
+          <h4>Section order</h4>
+          <p class="settings-help">Choose the order of the sections on the New Entry screen.</p>
+          <button type="button" id="start-reorder-btn" style="margin: 0;">Reorder Sections</button>
+        </div>
+
+      </div>
     </div>
 
     <!-- Analytics Modal -->
     <div id="analytics-modal" class="modal hidden" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000;">
   
         <!-- SINGLE CARD CONTAINER -->
-        <div style="background: white; border-radius: 8px; padding: 20px; width: 90%; max-width: 600px; max-height: 85vh; overflow-y: auto; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.2);">
+        <div style="background: var(--surface); border-radius: 8px; padding: 20px; width: 90%; max-width: 37.5rem; max-height: 85vh; overflow-y: auto; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.2);">
           
             <button id="close-analytics-btn" type="button" class="remove-row-btn" style="position: absolute; top: 10px; right: 10px; background-color: #e74c3c; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">X</button>
             <br><br>
           <div style="padding-top: 10px;">
-            <h3 style="margin: 0; text-align: center; color: #2c3e50;">📊 Monthly Care Analytics</h3>
+            <h3 style="margin: 0; text-align: center; color: var(--heading);">📊 Monthly Care Analytics</h3>
           </div>
           
           <div style="display: flex; justify-content: center; align-items: center; gap: 10px; margin: 15px 0; flex-wrap: wrap;">
             <label style="font-weight: bold; font-size: 0.85rem;">From:</label>
-            <input type="date" id="analytics-start-date" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px;" />
+            <input type="date" id="analytics-start-date" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px;" />
             
             <label style="font-weight: bold; font-size: 0.85rem;">To:</label>
-            <input type="date" id="analytics-end-date" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid #ccc; border-radius: 4px;" />
+            <input type="date" id="analytics-end-date" style="padding: 4px 8px; font-size: 0.85rem; border: 1px solid var(--border-strong); border-radius: 4px;" />
           </div>
       
           <!-- CATEGORY TABS -->
           <div class="analytics-selector-container" style="margin-bottom: 16px; width: 100%;">
             <label for="analytics-view-select" style="font-weight: bold; display: block; margin-bottom: 6px;">Select Analysis View:</label>
-            <select id="analytics-view-select" style="width: 100%; padding: 8px 12px; border-radius: 20px; border: 1px solid #2c3e50; background-color: #ffffff; font-weight: bold; font-size: 0.95rem; color: #2c3e50; cursor: pointer;">
+            <select id="analytics-view-select" style="width: 100%; padding: 8px 12px; border-radius: 20px; border: 1px solid var(--accent-strong); background-color: var(--surface); font-weight: bold; font-size: 0.95rem; color: var(--heading); cursor: pointer;">
               <option value="pain">Pain Logs</option>
               <option value="bm">Bowel Movements</option>
               <option value="formula">Formula Intake</option>
@@ -783,6 +869,7 @@
               <option value="summary">Day Summary Logs</option>
               <option value="food">New Foods Introduced</option>
               <option value="enzyme">New Enzymes Introduced</option>
+              <option value="medicine">New Medicines Introduced</option>
               <option value="solid">Solid Food Days</option>
               <option value="walk">Walking Logs</option>
               <option value="sleep">Sleep Logs</option>
@@ -790,28 +877,31 @@
           </div>
         
         <!-- GRAPH SECTION -->
-        <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px;">
+        <div style="background: var(--surface-2); padding: 15px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 20px;">
             <h4 id="chart-title" style="margin: 0 0 10px 0; text-align: center;">Days Experienced per Pain Level</h4>
-            <div style="position: relative; height: 240px; width: 100%;">
+            <div style="position: relative; height: 15rem; width: 100%;">
             <canvas id="analyticsChart"></canvas>
             </div>
         </div>
         
         <!-- CALENDAR SECTION -->
-        <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #ddd;">
+        <div style="background: var(--surface-2); padding: 15px; border-radius: 8px; border: 1px solid var(--border);">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px;">
-              <button type="button" id="calendar-prev-btn" aria-label="Previous month" style="background: #2c3e50; color: white; border: none; border-radius: 4px; width: 32px; height: 30px; font-size: 1rem; cursor: pointer; margin: 0; padding: 0; flex-shrink: 0;">&#9664;</button>
+              <button type="button" id="calendar-prev-btn" aria-label="Previous month" style="background: var(--nav-button); color: white; border: none; border-radius: 4px; width: 2rem; height: 1.875rem; font-size: 1rem; cursor: pointer; margin: 0; padding: 0; flex-shrink: 0;">&#9664;</button>
               <h4 id="calendar-title" style="margin: 0; text-align: center;">Monthly Pain Calendar</h4>
-              <button type="button" id="calendar-next-btn" aria-label="Next month" style="background: #2c3e50; color: white; border: none; border-radius: 4px; width: 32px; height: 30px; font-size: 1rem; cursor: pointer; margin: 0; padding: 0; flex-shrink: 0;">&#9654;</button>
+              <button type="button" id="calendar-next-btn" aria-label="Next month" style="background: var(--nav-button); color: white; border: none; border-radius: 4px; width: 2rem; height: 1.875rem; font-size: 1rem; cursor: pointer; margin: 0; padding: 0; flex-shrink: 0;">&#9654;</button>
             </div>
             <div id="calendar-month-nav" style="display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 15px;"></div>
             <div id="calendar-grid" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; text-align: center; font-size: 0.85rem;"></div>
         
+            <!-- Before/after comparison (food / medicine / enzyme views) -->
+            <div id="intro-compare" class="hidden"></div>
+
             <div id="calendar-food-list" style="display: none; margin-top: 15px;"></div>
         </div>
 
         <!-- AVERAGE PANEL (formula / water / walk / sleep) -->
-        <div id="average-panel" style="display: none; background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-top: 20px;"></div>
+        <div id="average-panel" style="display: none; background: var(--surface-2); padding: 15px; border-radius: 8px; border: 1px solid var(--border); margin-top: 20px;"></div>
 
         </div>
       
