@@ -401,18 +401,35 @@ body.reordering .reorder-row {
 .log-section.dragging .reorder-row { background: var(--hover); border-color: var(--accent); box-shadow: 0 4px 12px rgba(0,0,0,0.25); cursor: grabbing; }
 
 /* ---------- Before/after comparison (food, medicine and enzyme analytics) ---------- */
-#intro-compare {
+#intro-compare, #medicine-matches {
     margin-top: 20px;
     padding: 12px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 6px;
 }
-#intro-compare h4 { margin: 0 0 10px 0; color: var(--heading); }
+#intro-compare h4, #medicine-matches h4 { margin: 0 0 10px 0; color: var(--heading); }
 .compare-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .compare-controls label { margin: 0; font-weight: bold; display: flex; flex-direction: column; justify-content: flex-end; }
 .compare-controls select { margin: 4px 0 0 0; padding: 6px 8px; font-size: 0.85rem; }
 .compare-note { margin: 0 0 6px 0; font-size: 0.8rem; color: var(--text-4); overflow-wrap: anywhere; }
+/* Before/after colors, checked for color blindness and contrast on each theme */
+:root { --before: #eb6834; --after: #2a78d6; }
+:root[data-theme="dark"] { --before: #d95926; --after: #3987e5; }
+.compare-title { margin: 14px 0 8px 0; font-size: 0.95rem; color: var(--heading); }
+.compare-title span { display: block; font-size: 0.85rem; font-weight: normal; color: var(--text-3); overflow-wrap: anywhere; }
+.compare-graph { margin-bottom: 10px; }
+.compare-group { margin-bottom: 12px; font-size: 0.85rem; }
+.compare-group-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; margin-bottom: 4px; font-weight: bold; }
+.compare-line { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); align-items: center; margin-bottom: 2px; color: var(--text-3); }
+.compare-track { display: flex; align-items: center; gap: 6px; border-left: 1px solid var(--border-strong); }
+/* 3.5rem is kept free for the number after the longest bar */
+.compare-bar { flex: none; width: calc((100% - 3.5rem) * var(--share)); min-width: 2px; height: 1rem; border-radius: 0 4px 4px 0; }
+.compare-bar.before { background: var(--before); }
+.compare-bar.after { background: var(--after); }
+.compare-track span { color: var(--text); padding-left: 2px; }
+.compare-numbers { margin-bottom: 10px; font-size: 0.85rem; }
+.compare-numbers summary { cursor: pointer; padding: 6px 0; color: var(--link); }
 .compare-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 0.85rem; }
 .compare-table caption { text-align: left; font-weight: bold; padding-bottom: 4px; }
 .compare-table th, .compare-table td { padding: 6px 4px; text-align: right; border-bottom: 1px solid var(--border); }
@@ -466,6 +483,31 @@ body.reordering .reorder-row {
 .compact #saved-soups-list div { flex-wrap: wrap; }
 .compact .log-list li > div { flex-wrap: wrap !important; }
 
+.medicine-match { padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border); }
+.medicine-match p { margin: 0 0 6px 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.medicine-match button, .medicine-suggestion button {
+    width: auto;
+    margin: 0 6px 6px 0;
+    padding: 6px 10px;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+.medicine-match button:last-child { background: var(--neutral); }
+.medicine-spellings { font-size: 0.8rem; color: var(--text-5); overflow-wrap: anywhere; }
+.medicine-spellings button {
+    display: block;
+    width: auto;
+    margin: 0;
+    padding: 4px 0;
+    background: none;
+    border: none;
+    color: var(--link);
+    font-size: inherit;
+    text-align: left;
+    text-decoration: underline;
+}
+.medicine-suggestion { font-size: 0.85rem; color: var(--text-3); }
+.medicine-suggestion button { margin: 0 0 4px 6px; }
 .stopped-badge {
     max-width: 90%;
     padding: 0 3px;

@@ -308,6 +308,7 @@ onAuthStateChanged(auth, (user) => {
     document.getElementById("auth-card")?.classList.add("hidden");
     
     loadAppSettings(user);
+    loadMedicineGroups(user);
     resetForm();
     loadPastRecords(user.uid);
   } else {
@@ -321,6 +322,8 @@ onAuthStateChanged(auth, (user) => {
     allPastRecords = window.allRecords = [];
     logList.innerHTML = "";
     clearCustomFoodsAndEnzymes();
+    medicineGroups = { same: {}, different: {} };
+    currentMedicineLists = null;
     document.getElementById("dashboard").classList.add("hidden");
     document.getElementById("auth-card")?.classList.remove("hidden");
   }
@@ -900,7 +903,9 @@ logForm.addEventListener("submit", async (e) => {
     const editingId = editingDocIdInput.value;
 
     if (editingId) {
+      const before = allPastRecords.find(r => r.docId === editingId)?.data;
       await setDoc(doc(db, "users", currentUser.uid, "logs", editingId), logData, { merge: true });
+      await applyLogChangesToDefaults(editingId, before, logData);
       alert("Care Log updated successfully!");
     } else {
       await addDoc(collection(db, "users", currentUser.uid, "logs"), logData);
@@ -2424,6 +2429,7 @@ async function renderAnalyticsChart() {
   const avgPanel = document.getElementById("average-panel");
   if (avgPanel) avgPanel.style.display = "none";
   document.getElementById("intro-compare")?.classList.add("hidden");
+  document.getElementById("medicine-matches")?.classList.add("hidden");
 
   const titleCard = chartTitle?.closest(".card") || chartTitle?.parentElement;
   const canvasCard = canvas?.closest(".card") || canvas?.parentElement;
@@ -4198,6 +4204,17 @@ function renderSummaryCalendar(startDate, endDate, records) {
 // ---------- Introductions: foods, medicines, enzymes ----------
 const INTRO_WORDS = { food: "Food", enzyme: "Enzyme", medicine: "Medicine" };
 
+// All rows of the Morning, Evening and Bedtime lists in a log (or in the saved defaults)
+function listedMedicines(lists) {
+  return [lists.morningMeds, lists.eveningMeds, lists.bedtimeMeds]
+    .flatMap(section => Array.isArray(section?.list) ? section.list : (Array.isArray(section) ? section : []))
+    .filter(m => m?.name);
+}
+
+function wasTaken(med) {
+  return !["discontinued", "unchecked", false].includes(med.active);
+}
+
 // Names of everything of this kind that was actually taken in one log
 function getItemsTaken(mode, log) {
   if (mode === "enzyme") {
@@ -4211,10 +4228,7 @@ function getItemsTaken(mode, log) {
     // Every new log starts with a pre-filled "Cromolyn" row, so without a time it wasn't taken
     const timed = [...(log.cromolynMeds || []), ...(log.herbalMeds || [])]
       .filter(m => m?.name && (m.time || m.name.trim().toLowerCase() !== "cromolyn"));
-    const listed = [log.morningMeds, log.eveningMeds, log.bedtimeMeds]
-      .flatMap(section => Array.isArray(section?.list) ? section.list : (Array.isArray(section) ? section : []))
-      .filter(m => m?.name && !["discontinued", "unchecked", false].includes(m.active));
-    return [...timed, ...listed].map(m => m.name);
+    return [...timed, ...listedMedicines(log).filter(wasTaken)].map(m => m.name);
   }
 
   const foods = [log.foods, log.foodData, ...(Array.isArray(log.soups) ? log.soups.map(soup => soup?.ingredients) : [])];
@@ -4226,8 +4240,131 @@ function cleanItemName(rawName) {
   return String(rawName || "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// ---------- Medicine names ----------
+// The user's own answers about which spellings are the same medicine, stored in
+// users/{uid}/logs/medicine_groups. The logs themselves are never changed.
+//   same:      { "iberigast": "iberogast" }   shown and counted as the second name
+//   different: { "a|b": true }                asked once, don't ask again
+let medicineGroups = { same: {}, different: {} };
+
+async function loadMedicineGroups(user) {
+  try {
+    const snap = await getDoc(doc(db, "users", user.uid, "logs", "medicine_groups"));
+    if (currentUser?.uid !== user.uid) return; // signed out or switched accounts meanwhile
+    const data = snap.exists() ? snap.data() : {};
+    medicineGroups = { same: data.same || {}, different: data.different || {} };
+    if (allPastRecords.length) renderAnalyticsChart();
+  } catch (err) {
+    console.error("Error loading medicine groups:", err);
+  }
+}
+
+async function saveMedicineGroups(change) {
+  if (!currentUser) return;
+  try {
+    // Merging adds one answer at a time, so earlier answers are never overwritten
+    await setDoc(doc(db, "users", currentUser.uid, "logs", "medicine_groups"), change, { merge: true });
+    medicineGroups = {
+      same: { ...medicineGroups.same, ...change.same },
+      different: { ...medicineGroups.different, ...change.different }
+    };
+  } catch (err) {
+    console.error("Error saving medicine groups:", err);
+    alert("Couldn't save to your account. Please try again.");
+  }
+  renderAnalyticsChart();
+}
+
+const MED_UNIT = "(?:caps?|capsules?|tabs?|tablets?|pills?|softgels?|gumm(?:y|ies)|drops?|sprays?|puffs?|scoops?|packets?|sachets?|doses?|units?|iu|mg|mcg|ug|µg|g|grams?|ml|cc|oz|tsp|tbsp|teaspoons?|tablespoons?)";
+const MED_NUMBER = "x?(?:\\d+(?:[.,/-]\\d+)*[½¼¾]?|[½¼¾])x?";
+const IS_MED_UNIT = new RegExp(`^${MED_UNIT}$`, "i");
+const IS_MED_NUMBER = new RegExp(`^${MED_NUMBER}$`, "i");
+const IS_MED_AMOUNT = new RegExp(`^${MED_NUMBER}${MED_UNIT}$`, "i");
+
+// The medicine without its amount: "Zenpep 1 cap" and "*2 Zenpep" are both "Zenpep".
+// Numbers that belong to the name stay, as in "Vitamin D3", "Vitamin B 12" or "Omega 3".
+function medicineBaseName(rawName) {
+  const name = cleanItemName(rawName);
+  const words = name.replace(/[()[\]*•]/g, " ").split(/\s+/).map(w => w.replace(/[,:;.-]+$/, "")).filter(Boolean);
+  const kept = [];
+  for (let i = 0; i < words.length; i++) {
+    if (IS_MED_AMOUNT.test(words[i])) continue;
+    if (IS_MED_NUMBER.test(words[i])) {
+      if (IS_MED_UNIT.test(words[i + 1] || "")) { i++; continue; }
+      const before = kept[kept.length - 1] || "";
+      if (!(/^\d{1,2}$/.test(words[i]) && /^(?:[a-z]|omega|coq)$/i.test(before))) continue;
+    }
+    kept.push(words[i]);
+  }
+  return kept.join(" ") || name;
+}
+
+// Whether an amount was typed with the name, such as "1 cap". The 3 in "Vitamin D3" isn't one.
+function hasMedicineAmount(rawName) {
+  const numbers = text => (text.match(/[\d½¼¾]/g) || []).join("");
+  return numbers(cleanItemName(rawName)) !== numbers(medicineBaseName(rawName));
+}
+
+// Swaps the medicine's name and leaves any amount around it as it was typed
+function replaceMedicineName(typed, newName) {
+  const base = medicineBaseName(typed);
+  const at = typed.toLowerCase().indexOf(base.toLowerCase());
+  return at < 0 ? newName : typed.slice(0, at) + newName + typed.slice(at + base.length);
+}
+
+// Follows the user's "same medicine" answers to the name to use
+function groupedMedicineKey(key) {
+  const seen = new Set();
+  while (medicineGroups.same[key] && !seen.has(key)) {
+    seen.add(key);
+    key = medicineGroups.same[key];
+  }
+  return key;
+}
+
+function medicineKey(rawName) {
+  return groupedMedicineKey(medicineBaseName(rawName).toLowerCase());
+}
+
+// Typing mistakes between two words. Two swapped letters count as one.
+function countTypos(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// Whether two names might be the same medicine. Only ever used to ask, never to decide.
+function mayBeSameMedicine(a, b) {
+  if (a === b) return false;
+  if (a.replace(/[\s-]/g, "") === b.replace(/[\s-]/g, "")) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (short.length >= 4 && long.startsWith(short + " ")) return true;
+
+  // Short words must match exactly, so "Vitamin C" and "Vitamin D" are never mixed up
+  const wordsA = a.split(" ");
+  const wordsB = b.split(" ");
+  return wordsA.length === wordsB.length && wordsA.every((word, i) => {
+    if (word === wordsB[i]) return true;
+    const length = Math.min(word.length, wordsB[i].length);
+    return length >= 5 && countTypos(word, wordsB[i]) <= (length >= 8 ? 2 : 1);
+  });
+}
+
+function wereMarkedDifferent(a, b) {
+  return !!medicineGroups.different[[a, b].sort().join("|")];
+}
+
+const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
+
 // Every item with the dates it was logged, oldest first. Names match regardless of
 // upper/lower case and extra spaces; the first spelling used is the one shown.
+// Medicines also match regardless of the amount, and by the user's "same medicine" answers.
 function getItemHistory(mode, records) {
   const items = new Map();
   records
@@ -4236,33 +4373,185 @@ function getItemHistory(mode, records) {
     .sort((a, b) => a.date.localeCompare(b.date))
     .forEach(log => {
       getItemsTaken(mode, log).forEach(rawName => {
-        const name = cleanItemName(rawName);
-        if (!name) return;
-        const key = name.toLowerCase();
-        if (!items.has(key)) items.set(key, { key, name: name.charAt(0).toUpperCase() + name.slice(1), dates: [] });
-        const dates = items.get(key).dates;
-        if (dates[dates.length - 1] !== log.date) dates.push(log.date);
+        const typed = cleanItemName(rawName);
+        if (!typed) return;
+        const name = mode === "medicine" ? medicineBaseName(typed) : typed;
+        const ownKey = name.toLowerCase();
+        const key = mode === "medicine" ? groupedMedicineKey(ownKey) : ownKey;
+        if (!items.has(key)) items.set(key, { key, name: "", dates: [], spellings: new Map(), grouped: new Set() });
+        const item = items.get(key);
+        if (!item.name && ownKey === key) item.name = capitalize(name);
+        if (ownKey !== key) item.grouped.add(ownKey);
+        if (!item.spellings.has(typed.toLowerCase())) item.spellings.set(typed.toLowerCase(), typed);
+        if (mode === "medicine" && hasMedicineAmount(typed)) item.latestWithAmount = typed;
+        if (item.dates[item.dates.length - 1] !== log.date) item.dates.push(log.date);
       });
     });
-  return [...items.values()];
+  return [...items.values()].map(item => ({ ...item, name: item.name || capitalize(item.key) }));
 }
 
-// Whether a medicine has been stopped. Being marked discontinued after its last dose counts
-// right away. One that just isn't logged any more counts after a week, so a skipped day or
-// a half-finished log for today doesn't look like stopping.
+// Asks about names that look like the same medicine, just under the calendar
+function renderMedicineMatches(history) {
+  const panel = document.getElementById("medicine-matches");
+  if (!panel) return;
+  panel.replaceChildren();
+
+  const pairs = [];
+  history.forEach((a, i) => history.slice(i + 1).forEach(b => {
+    if (mayBeSameMedicine(a.key, b.key) && !wereMarkedDifferent(a.key, b.key)) pairs.push([a, b]);
+  }));
+  panel.classList.toggle("hidden", !pairs.length);
+  if (!pairs.length) return;
+
+  const title = document.createElement("h4");
+  title.textContent = "Same medicine?";
+  const note = document.createElement("p");
+  note.className = "compare-note";
+  note.textContent = "These names look alike. Your logs won't be changed, only how they're counted here.";
+  panel.append(title, note);
+
+  pairs.slice(0, 5).forEach(([a, b]) => {
+    const row = document.createElement("div");
+    row.className = "medicine-match";
+    const question = document.createElement("p");
+    question.textContent = `Are "${a.name}" and "${b.name}" the same medicine?`;
+    const addAnswer = (label, change) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        panel.querySelectorAll("button").forEach(other => { other.disabled = true; });
+        saveMedicineGroups(change);
+      });
+      row.append(button);
+    };
+    row.append(question);
+    addAnswer(`Yes, call it ${a.name}`, { same: { [b.key]: a.key } });
+    addAnswer(`Yes, call it ${b.name}`, { same: { [a.key]: b.key } });
+    addAnswer("No, different", { different: { [[a.key, b.key].sort().join("|")]: true } });
+    panel.append(row);
+  });
+}
+
+// Other spellings counted under a medicine, with a way to undo the user's own grouping
+function describeSpellings(item) {
+  const box = document.createElement("div");
+  box.className = "medicine-spellings";
+  const others = [...item.spellings].filter(([key]) => key !== item.key).map(([, typed]) => typed);
+  if (others.length) box.append(`Also logged as: ${others.join(", ")}`);
+  item.grouped.forEach(key => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `Separate ${capitalize(key)}`;
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      saveMedicineGroups({ same: { [key]: null } });
+    });
+    box.append(button);
+  });
+  return box;
+}
+
+// ---------- "Did you mean" above a medicine name being typed ----------
+const MED_NAME_FIELDS = ".med-name, .cromolyn-name, .herbal-name";
+
+// Up to two medicines from earlier logs that the typed name may be meant to be
+function suggestMedicines(typed) {
+  const ownKey = medicineBaseName(typed).toLowerCase();
+  if (ownKey.length < 3) return [];
+
+  const history = getItemHistory("medicine", window.allRecords || []);
+  const groupKey = groupedMedicineKey(ownKey);
+  let matches;
+  if (groupKey !== ownKey) {
+    matches = history.filter(item => item.key === groupKey);
+  } else {
+    // A name that has been used before is probably right, unless a similar one is used more
+    const timesUsed = history.find(item => item.key === ownKey)?.dates.length || 0;
+    matches = history.filter(item => item.key !== ownKey && item.dates.length > timesUsed &&
+      !wereMarkedDifferent(item.key, ownKey) &&
+      (mayBeSameMedicine(item.key, ownKey) || (!timesUsed && item.key.startsWith(ownKey))));
+  }
+
+  matches = matches.sort((a, b) => b.dates.length - a.dates.length).slice(0, 2);
+  const names = matches.map(item => replaceMedicineName(typed, item.name));
+  if (hasMedicineAmount(typed)) return names;
+
+  // Without an amount, also offer the one logged most recently, right after its medicine
+  const known = matches.length ? matches : history.filter(item => item.key === ownKey);
+  const at = known.findIndex(item => item.latestWithAmount);
+  if (at >= 0) names.splice(at + 1, 0, replaceMedicineName(known[at].latestWithAmount, known[at].name));
+  return names;
+}
+
+function updateMedicineSuggestion(input) {
+  const row = input.closest(".dynamic-row, .dynamic-med-row");
+  let box = row.previousElementSibling?.medicineRow === row ? row.previousElementSibling : null;
+  const names = suggestMedicines(input.value);
+  if (!names.length) {
+    box?.remove();
+    return;
+  }
+
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "medicine-suggestion";
+    box.setAttribute("role", "status");
+    box.medicineRow = row;
+    row.before(box);
+  }
+  box.replaceChildren("Did you mean");
+  names.forEach(name => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${name}?`;
+    // Keep the cursor in the field, so the unfinished spelling isn't saved first
+    button.addEventListener("mousedown", e => e.preventDefault());
+    button.addEventListener("click", () => {
+      input.value = name;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      box.remove();
+    });
+    box.append(button);
+  });
+}
+
+logForm.addEventListener("input", (e) => {
+  if (e.target.matches(MED_NAME_FIELDS)) updateMedicineSuggestion(e.target);
+});
+
+// Rows can be removed or rebuilt; their suggestion goes with them
+new MutationObserver(() => {
+  logForm.querySelectorAll(".medicine-suggestion").forEach(box => {
+    if (!box.medicineRow.isConnected) box.remove();
+  });
+}).observe(logForm, { childList: true, subtree: true });
+
+// Whether a medicine has been stopped.
+// Morning, Evening and Bedtime meds follow the user's current lists: marked ✕ or deleted means
+// stopped, and adding it again or changing its status means it isn't.
+// Cromolyn and herbal rows start empty in every log, so a missing one says nothing by itself.
+// Those count as stopped after a week without being logged.
 const STOPPED_AFTER_DAYS = 7;
 
 function isMedicineStopped(item, records) {
   const lastTaken = item.dates[item.dates.length - 1];
-  const laterLogs = records.map(r => r.data || r).filter(log => log.date > lastTaken);
-  if (!laterLogs.length) return false;
+  const logs = records.map(r => r.data || r).filter(log => log.date);
+  const lastLog = logs.reduce((latest, log) => log.date > latest ? log.date : latest, lastTaken);
+  const isThisOne = med => medicineKey(med.name) === item.key;
 
-  const discontinued = laterLogs.some(log =>
-    [log.morningMeds, log.eveningMeds, log.bedtimeMeds]
-      .flatMap(section => Array.isArray(section?.list) ? section.list : (Array.isArray(section) ? section : []))
-      .some(m => m?.active === "discontinued" && cleanItemName(m.name).toLowerCase() === item.key));
-  const lastLog = laterLogs.reduce((latest, log) => log.date > latest ? log.date : latest, lastTaken);
-  return discontinued || countDays(lastTaken, lastLog) > STOPPED_AFTER_DAYS;
+  const wasInLists = logs.some(log => log.date === lastTaken && listedMedicines(log).some(m => isThisOne(m) && wasTaken(m)));
+  if (wasInLists) {
+    // If the current lists couldn't be read, the newest log is the next best thing
+    const current = currentMedicineLists
+      ? listedMedicines(currentMedicineLists)
+      : logs.filter(log => log.date === lastLog).flatMap(listedMedicines);
+    return !current.some(m => isThisOne(m) && m.active !== "discontinued");
+  }
+
+  const discontinuedLater = logs.some(log => log.date > lastTaken &&
+    listedMedicines(log).some(m => isThisOne(m) && m.active === "discontinued"));
+  return discontinuedLater || countDays(lastTaken, lastLog) > STOPPED_AFTER_DAYS;
 }
 
 // An average type can hide a change (types 1 and 7 average to a normal-looking 4), so types
@@ -4397,13 +4686,53 @@ function renderIntroCompare(mode, history, introduced, records) {
     compareState.moment = momentSelect.value;
     compareState.days = daysSelect.value;
     compareState.stat = statSelect.value;
-    showComparison(panel.querySelector("#compare-result"), history.find(item => item.key === itemSelect.value), records);
+    const item = history.find(item => item.key === itemSelect.value);
+    const hasStopped = mode === "medicine" && isMedicineStopped(item, records);
+    showComparison(panel.querySelector("#compare-result"), item, records, hasStopped);
   };
   [itemSelect, momentSelect, daysSelect, statSelect].forEach(el => el.addEventListener("change", update));
   update();
 }
 
-function showComparison(resultEl, item, records) {
+// Before/After bars. rows: [{ label, before, after, change }], where null means nothing recorded
+function createCompareGraph(rows, max, unit = "") {
+  const graph = document.createElement("div");
+  graph.className = "compare-graph";
+  rows.forEach(row => {
+    const group = document.createElement("div");
+    group.className = "compare-group";
+    const head = document.createElement("div");
+    head.className = "compare-group-head";
+    const label = document.createElement("span");
+    label.textContent = row.label;
+    const change = document.createElement("strong");
+    change.textContent = row.change;
+    head.append(label, change);
+    group.append(head);
+
+    [["Before", row.before], ["After", row.after]].forEach(([side, value]) => {
+      const line = document.createElement("div");
+      line.className = "compare-line";
+      const name = document.createElement("span");
+      name.textContent = side;
+      const track = document.createElement("div");
+      track.className = "compare-track";
+      const bar = document.createElement("div");
+      bar.className = `compare-bar ${side.toLowerCase()}`;
+      bar.style.setProperty("--share", value && max ? value / max : 0);
+      const number = document.createElement("span");
+      number.textContent = value === null ? "Nothing recorded" : `${Math.round(value * 100) / 100}${unit}`;
+      if (value) track.append(bar);
+      track.append(number);
+      line.append(name, track);
+      group.append(line);
+    });
+    graph.append(group);
+  });
+  return graph;
+}
+
+function showComparison(resultEl, item, records, hasStopped) {
   resultEl.innerHTML = "";
   const addNote = (text) => {
     const p = document.createElement("p");
@@ -4423,7 +4752,7 @@ function showComparison(resultEl, item, records) {
     return;
   }
   if (stopped && date === lastLog) {
-    addNote(`${item.name} is still in the most recent log (${formatAvgDate(date)}), so there are no days after it to compare yet.`);
+    addNote(`${item.name} was last taken on the day of the most recent log (${formatAvgDate(date)}), so there are no later days to compare yet.`);
     return;
   }
 
@@ -4452,27 +4781,63 @@ function showComparison(resultEl, item, records) {
     const diff = Math.round((to - from) * 100) / 100;
     return diff === 0 ? "No change" : `${diff > 0 ? "▲ +" : "▼ −"}${Math.abs(diff)}${unit}`;
   };
+  // "Stopped" is only said of a medicine that really was; anything else was just last taken then
+  const event = !stopped ? "was first taken" : hasStopped ? "was stopped, last taken" : "was last taken";
   const ids = compareState.stat === "all" ? Object.keys(COMPARE_STATS) : [compareState.stat];
   ids.forEach(id => {
     const stat = COMPARE_STATS[id];
     const a = summarizeStat(stat, records, before);
     const b = summarizeStat(stat, records, after);
-    const rows = [["Average", "average"], ["Highest", "highest"], ["Lowest", "lowest"]].map(([label, key]) => {
-      return `<tr><th scope="row">${label}</th><td>${a ? format(a[key]) : "–"}</td><td>${b ? format(b[key]) : "–"}</td><td>${a && b ? describeChange(a[key], b[key]) : "–"}</td></tr>`;
-    }).join("");
-    const groupCell = group => group ? `${group.count} (${group.percent}%)` : "–";
-    const groupRows = (stat.groups || []).map(([label], i) =>
-      `<tr><th scope="row">${label}</th><td>${groupCell(a?.groups[i])}</td><td>${groupCell(b?.groups[i])}</td><td>${a && b ? describeChange(a.groups[i].percent, b.groups[i].percent, "%") : "–"}</td></tr>`
-    ).join("");
+    const title = document.createElement("h5");
+    title.className = "compare-title";
+    const subtitle = document.createElement("span");
+    subtitle.textContent = `(before and after ${item.name} ${event} on ${formatAvgDate(date)})`;
+    title.append(stat.label, " ", subtitle);
+    resultEl.append(title);
 
-    const table = document.createElement("table");
-    table.className = "compare-table";
-    table.innerHTML = `<caption>${stat.label}</caption>
-      <thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
-      <tbody>${rows}${groupRows}</tbody>`;
-    resultEl.append(table);
-    if (groupRows) addNote("Hard, normal and loose show how many bowel movements were each kind. The change compares their share of the total.");
-    if (!a || !b) addNote(`Nothing recorded ${!a && !b ? "in either period" : !a ? "before" : "after"}.`);
+    if (!a && !b) {
+      addNote("Nothing recorded before or after.");
+      return;
+    }
+    if (a?.highest === 0 && b?.highest === 0) {
+      addNote("Zero on every logged day, both before and after.");
+      return;
+    }
+
+    const measures = [["Average", "average"], ["Highest", "highest"], ["Lowest", "lowest"]].map(([label, key]) => ({
+      label,
+      before: a ? a[key] : null,
+      after: b ? b[key] : null,
+      change: a && b ? describeChange(a[key], b[key]) : ""
+    }));
+    const groups = (stat.groups || []).map(([label], i) => ({
+      label,
+      before: a ? a.groups[i].percent : null,
+      after: b ? b.groups[i].percent : null,
+      change: a && b ? describeChange(a.groups[i].percent, b.groups[i].percent, "%") : ""
+    }));
+
+    if (groups.length) {
+      resultEl.append(createCompareGraph(groups, 100, "%"));
+      addNote("Share of all bowel movements that were hard, normal or loose.");
+    }
+    // Types always run from 1 to 7; everything else is scaled to its largest value
+    resultEl.append(createCompareGraph(measures, stat.rating ? 7 : Math.max(a?.highest || 0, b?.highest || 0)));
+
+    // The same numbers as a table, for exact values and screen readers
+    const cell = value => value === null ? "–" : format(value);
+    const groupCell = group => group ? `${group.count} (${group.percent}%)` : "–";
+    const toRow = (row, before, after) =>
+      `<tr><th scope="row">${row.label}</th><td>${before}</td><td>${after}</td><td>${row.change || "–"}</td></tr>`;
+    const details = document.createElement("details");
+    details.className = "compare-numbers";
+    details.innerHTML = `<summary>Show exact numbers</summary>
+      <table class="compare-table">
+        <thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+        <tbody>${measures.map(row => toRow(row, cell(row.before), cell(row.after))).join("")}${
+          groups.map((row, i) => toRow(row, groupCell(a?.groups[i]), groupCell(b?.groups[i]))).join("")}</tbody>
+      </table>`;
+    resultEl.append(details);
   });
 
   if (ids.some(id => !COMPARE_STATS[id].rating)) {
@@ -4669,16 +5034,15 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
 
   // Map active month introductions
   const dateIntroductionsMap = {};
-  const palette = ["#27ae60", "#2980b9", "#8e44ad", "#d35400", "#16a085", "#c0392b"];
   const allFoods = Object.keys(firstFoodDates).sort();
 
-  allFoods.forEach((food, idx) => {
+  allFoods.forEach(food => {
     const introDate = firstFoodDates[food];
     if (introDate && introDate.startsWith(window.activeCalendarMonth)) {
       if (!dateIntroductionsMap[introDate]) dateIntroductionsMap[introDate] = [];
       dateIntroductionsMap[introDate].push({
         name: food,
-        color: palette[idx % palette.length]
+        color: "#2980b9"
       });
     }
   });
@@ -4767,6 +5131,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
     grid.appendChild(legend);
   }
 
+  if (mode === "medicine") renderMedicineMatches(itemHistory);
   renderIntroCompare(mode, itemHistory, firstFoodDates, records);
 
   // Summary List Underneath Calendar
@@ -4825,7 +5190,7 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
         dateEl.textContent = mode === "medicine" && dateStr === sortedRecords[0]?.data?.date
           ? `${formattedDate} (first log)`
           : formattedDate;
-        dateEl.style.cssText = "color: var(--text-5); text-align: right; flex-shrink: 0; margin-left: 8px;";
+        dateEl.style.cssText = "color: var(--text-5); text-align: right; flex-shrink: 0; margin-left: auto; padding-left: 8px;";
         if (mode === "medicine") {
           const lastTaken = lastTakenDates[foodName];
           const stopped = (stoppedMedicines[lastTaken] || []).includes(foodName);
@@ -4835,7 +5200,13 @@ export async function renderFirstFoodCalendar(startDate, endDate, records, mode 
           dateEl.prepend("Started ");
           dateEl.append(lastEl);
         }
-        li.append(nameEl, dateEl);
+        const leftEl = document.createElement("div");
+        leftEl.append(nameEl);
+        // Dates move below the name when there isn't room for both
+        li.style.flexWrap = "wrap";
+        leftEl.style.flex = "1 1 8rem";
+        if (mode === "medicine") leftEl.append(describeSpellings(itemHistory.find(item => item.name === foodName)));
+        li.append(leftEl, dateEl);
         ul.appendChild(li);
       });
 
@@ -5304,7 +5675,7 @@ document.addEventListener("click", (e) => {
 
     if (currentState === "checked") {
       btn.setAttribute("data-state", "discontinued");
-      btn.style.background = "#e74c3c";
+      btn.style.background = "#8e44ad"; // not red, so it isn't mistaken for the delete button
       btn.textContent = "✕";
     } else if (currentState === "discontinued") {
       btn.setAttribute("data-state", "unchecked");
@@ -5324,6 +5695,7 @@ document.addEventListener("click", (e) => {
 // that has since been reset or filled from a saved log.
 let medLoadNumber = 0;
 let medLoad = Promise.resolve(false); // resolves to true once the saved lists were read
+let currentMedicineLists = null;      // the saved default lists, or null if not known
 
 export function loadUserMedications() {
   medLoad = readUserMedications(++medLoadNumber);
@@ -5345,6 +5717,7 @@ async function readUserMedications(loadNumber) {
   try {
     const docRef = doc(db, "users", user.uid, "logs", "medication_settings");
     const docSnap = await getDoc(docRef);
+    if (currentUser === user) currentMedicineLists = docSnap.exists() ? docSnap.data() : null;
     if (loadNumber !== medLoadNumber) return false;
 
     if (docSnap.exists()) {
@@ -5414,18 +5787,54 @@ export async function saveMedicationsToFirebase() {
     return list;
   };
 
+  currentMedicineLists = {
+    morningMeds: parseMasterRows("morning-med"),
+    eveningMeds: parseMasterRows("evening-med"),
+    bedtimeMeds: parseMasterRows("bedtime-med")
+  };
+
   try {
     const medDocRef = doc(db, "users", user.uid, "logs", "medication_settings");
-    await setDoc(medDocRef, {
-      morningMeds: parseMasterRows("morning-med"),
-      eveningMeds: parseMasterRows("evening-med"),
-      bedtimeMeds: parseMasterRows("bedtime-med")
-    }, { merge: true });
+    await setDoc(medDocRef, currentMedicineLists, { merge: true });
   } catch (err) {
     console.error("Error auto-saving medication template:", err);
   }
 }
 
+
+// Marking a med ✕ or deleting it in the newest log is a change to what is taken now, so it
+// carries over to the default lists. Older logs only record what happened back then.
+async function applyLogChangesToDefaults(logId, before, after) {
+  const user = currentUser;
+  if (!user || !before || allPastRecords.some(r => r.docId !== logId && r.data.date > after.date)) return;
+
+  const nameKey = med => med.name.trim().toLowerCase();
+  const changes = {};
+  ["morningMeds", "eveningMeds", "bedtimeMeds"].forEach(key => {
+    const afterMeds = new Map(listedMedicines({ [key]: after[key] }).map(med => [nameKey(med), med]));
+    listedMedicines({ [key]: before[key] }).forEach(med => {
+      const now = afterMeds.get(nameKey(med));
+      if (!now) (changes[key] ||= new Map()).set(nameKey(med), null);
+      else if (now.active !== (med.active || "checked")) (changes[key] ||= new Map()).set(nameKey(med), now.active);
+    });
+  });
+  if (!Object.keys(changes).length) return;
+
+  try {
+    const ref = doc(db, "users", user.uid, "logs", "medication_settings");
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const updated = {};
+    Object.entries(changes).forEach(([key, byName]) => {
+      updated[key] = (snap.data()[key] || [])
+        .filter(med => byName.get(nameKey(med)) !== null)
+        .map(med => byName.has(nameKey(med)) ? { ...med, active: byName.get(nameKey(med)) } : med);
+    });
+    await setDoc(ref, updated, { merge: true });
+  } catch (err) {
+    console.error("Error updating default medications:", err);
+  }
+}
 
 // A med added while editing an old log joins the defaults; nothing else there changes
 async function addMedToDefaults(row) {
@@ -5438,9 +5847,16 @@ async function addMedToDefaults(row) {
   try {
     const ref = doc(db, "users", user.uid, "logs", "medication_settings");
     const snap = await getDoc(ref);
-    const list = (snap.exists() && snap.data()[key]) || [];
-    if (list.some(med => med.name.trim().toLowerCase() === name.toLowerCase())) return;
-    await setDoc(ref, { [key]: [...list, { name, active }] }, { merge: true });
+    // If this same row was just added under another spelling, the new one replaces it
+    const list = ((snap.exists() && snap.data()[key]) || []).filter(med => med.name !== row.dataset.addedToDefaults);
+    if (list.some(med => med.name.trim().toLowerCase() === name.toLowerCase())) {
+      if (row.dataset.addedToDefaults) await setDoc(ref, { [key]: list }, { merge: true });
+      return;
+    }
+    row.dataset.addedToDefaults = name;
+    const updated = [...list, { name, active }];
+    await setDoc(ref, { [key]: updated }, { merge: true });
+    currentMedicineLists = { ...(snap.exists() ? snap.data() : {}), [key]: updated };
   } catch (err) {
     console.error("Error adding medication to defaults:", err);
   }
