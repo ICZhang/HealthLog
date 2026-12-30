@@ -1186,6 +1186,7 @@ function addPainRow(data = {}) {
         <option value="">-- Select Pain Level --</option>
         <option value="No Pain" ${data.level === 'No Pain' ? 'selected' : ''}>No pain</option>
         <option value="Minor Pain" ${data.level === 'Minor Pain' ? 'selected' : ''}>Minor pain</option>
+        <option value="Medium Pain" ${data.level === 'Medium Pain' ? 'selected' : ''}>Medium pain</option>
         <option value="Severe Pain" ${data.level === 'Severe Pain' ? 'selected' : ''}>Severe pain</option>
         </select>
         <input type="time" class="pain-time" value="${data.time || ''}" style="width: 8.125rem; margin: 0; text-align: center;" />
@@ -2059,6 +2060,9 @@ function renderPainCalendar(startDate, endDate, records) {
       if (levelStr === "severe pain" || levelStr === "severe") {
         color = "#e74c3c";
         label = "Severe";
+      } else if (levelStr === "medium pain" || levelStr === "medium") {
+        color = "#e67e22";
+        label = "Medium";
       } else if (levelStr === "minor pain" || levelStr === "minor") {
         color = "#f1c40f";
         label = "Minor";
@@ -2460,7 +2464,7 @@ async function renderAnalyticsChart() {
   if (activeView === "pain") {
     if (chartTitle) chartTitle.innerText = "Days Experienced per Pain Level";
 
-    const painCounts = { "No Pain": 0, "Minor Pain": 0, "Severe Pain": 0 };
+    const painCounts = { "No Pain": 0, "Minor Pain": 0, "Medium Pain": 0, "Severe Pain": 0 };
 
     records.forEach(item => {
       const logData = item.data || item;
@@ -2471,6 +2475,7 @@ async function renderAnalyticsChart() {
       (logData.painLogs || []).forEach(log => {
         const val = String(typeof log === "string" ? log : log.level || log.painLevel || "").toLowerCase();
         if (val.includes("severe")) painCounts["Severe Pain"]++;
+        else if (val.includes("medium")) painCounts["Medium Pain"]++;
         else if (val.includes("minor")) painCounts["Minor Pain"]++;
         else if (val.includes("no")) painCounts["No Pain"]++;
       });
@@ -2478,9 +2483,9 @@ async function renderAnalyticsChart() {
 
     drawChart(
       canvas, 
-      ["No Pain", "Minor Pain", "Severe Pain"], 
-      [painCounts["No Pain"], painCounts["Minor Pain"], painCounts["Severe Pain"]], 
-      ["#2ecc71", "#f1c40f", "#e74c3c"],
+      ["No Pain", "Minor Pain", "Medium Pain", "Severe Pain"], 
+      [painCounts["No Pain"], painCounts["Minor Pain"], painCounts["Medium Pain"], painCounts["Severe Pain"]], 
+      ["#2ecc71", "#f1c40f", "#e67e22", "#e74c3c"],
       "Days"
     );
     renderPainCalendar(startDate, endDate, records);
@@ -4568,15 +4573,46 @@ const BM_TYPE_GROUPS = [["Hard (types 1-2)", 1, 2], ["Normal (types 3-5)", 3, 5]
 
 // Numbers that can be compared before and after. "daily" stats have one total per day;
 // "rating" stats have one value per entry. blankIsZero: a log without entries means 0.
+// "kinds" stats count each kind of entry separately: "share" ones as a part of all entries,
+// the others as times per day.
+const entriesOf = (value) => (Array.isArray(value) ? value : [value]).filter(Boolean);
+const textOf = (entry, ...fields) => cleanItemName(typeof entry === "string" ? entry : fields.map(field => entry[field]).find(Boolean));
+
+function painLevelsOf(log) {
+  return entriesOf(log.painLogs).map(entry => {
+    const level = textOf(entry, "level", "painLevel", "value").toLowerCase();
+    const known = ["severe", "medium", "minor", "no"].find(word => level.startsWith(word));
+    return known ? `${capitalize(known)} pain` : "";
+  }).filter(Boolean);
+}
+const behaviorsOf = log => entriesOf(log.behaviorLogs || log.behaviors || log.behavior)
+  .map(entry => textOf(entry, "name", "type", "label", "behavior")).filter(Boolean);
+
 const COMPARE_STATS = {
   bm: { label: "Bowel movements per day", noun: ["bowel movement", "bowel movements"], blankIsZero: true, count: log => (log.bowelMovements || []).filter(b => b?.type && b.type !== "No BM").length },
-  bmType: { label: "Bowel movement type (hard, normal or loose)", rating: true, groups: BM_TYPE_GROUPS, values: log => (log.bowelMovements || []).map(b => parseFloat(b?.type)).filter(n => !isNaN(n)) },
+  bmType: { label: "Bowel movement type", menuLabel: "Bowel movement type and color", rating: true, groups: BM_TYPE_GROUPS, values: log => (log.bowelMovements || []).map(b => parseFloat(b?.type)).filter(n => !isNaN(n)) },
+  bmColor: {
+    label: "Bowel movement color", partOf: "bmType", none: "No colors recorded",
+    kinds: { share: true, what: "How many out of all recorded colors were each color:", list: log => entriesOf(log.bowelMovements).filter(b => b.type !== "No BM").map(b => textOf(b, "color")).filter(Boolean) }
+  },
   formula: { label: "Formula (scoops per day)", noun: ["scoop of formula", "scoops of formula"], blankIsZero: true, totals: "formula" },
   water: { label: "Water (cups per day)", noun: ["cup of water", "cups of water"], blankIsZero: true, totals: "water" },
   walk: { label: "Walking (minutes per day)", noun: ["minute of walking", "minutes of walking"], totals: "walk" },
   sleep: { label: "Sleep (hours per day)", noun: ["hour of sleep", "hours of sleep"], totals: "sleep" },
-  pain: { label: "Pain logs per day (minor or severe)", noun: ["pain log", "pain logs"], blankIsZero: true, count: log => (log.painLogs || []).filter(p => /minor|severe/i.test(typeof p === "string" ? p : (p?.level || p?.painLevel || ""))).length },
-  behavior: { label: "Behavior logs per day", noun: ["behavior log", "behavior logs"], blankIsZero: true, count: log => (log.behaviorLogs || []).filter(b => typeof b === "string" ? b : b?.type).length }
+  pain: {
+    label: "Pain level", noun: ["pain log", "pain logs"], none: "No pain recorded", blankIsZero: true,
+    count: log => painLevelsOf(log).filter(level => level !== "No pain").length,
+    kinds: { fixed: ["Minor pain", "Medium pain", "Severe pain"], detailsOnly: ["No pain"], what: "Average times per day:", list: painLevelsOf }
+  },
+  mood: {
+    label: "Mood", none: "No moods recorded",
+    kinds: { share: true, keepCase: true, fixed: ["Blue Zone", "Green Zone", "Yellow Zone", "Red Zone"], what: "How many out of all mood logs were each zone:", list: log => entriesOf(log.moodLogs || log.moods || log.mood).map(entry => textOf(entry, "zone", "label", "type")).filter(Boolean) }
+  },
+  behavior: {
+    label: "Behavior", noun: ["behavior log", "behavior logs"], none: "No behaviors recorded", blankIsZero: true,
+    count: log => behaviorsOf(log).length,
+    kinds: { what: "Average times per day:", list: behaviorsOf }
+  }
 };
 
 function shiftDate(dateStr, days) {
@@ -4591,6 +4627,20 @@ function countDays(start, end) {
 
 // Average, highest and lowest of one stat between two dates, or null if nothing was recorded.
 // Averages count days without a log as 0, the same as the other analytics averages.
+// How often each kind was logged in a period: { total, days, counts: Map(key -> { name, count }) }
+function summarizeKinds(kinds, records, period) {
+  const logs = records.map(item => item.data || item)
+    .filter(log => log.date && log.date >= period.start && log.date <= period.end);
+  const counts = new Map();
+  logs.flatMap(kinds.list).forEach(name => {
+    const key = name.toLowerCase();
+    counts.set(key, { name: counts.get(key)?.name || capitalize(name), count: (counts.get(key)?.count || 0) + 1 });
+  });
+  const hidden = (kinds.detailsOnly || []).reduce((sum, name) => sum + (counts.get(name.toLowerCase())?.count || 0), 0);
+  const total = [...counts.values()].reduce((sum, kind) => sum + kind.count, 0) - hidden;
+  return { hasLogs: logs.length > 0, total, days: countDays(period.start, period.end), counts };
+}
+
 function summarizeStat(stat, records, period) {
   const logs = records.map(item => item.data || item)
     .filter(log => log.date && log.date >= period.start && log.date <= period.end);
@@ -4627,13 +4677,24 @@ function enteragramDoses(log) {
   return (log.enteragramDoses || []).filter(entry => entry?.dose || entry?.time);
 }
 
-function withEnteragram(history, records) {
-  const key = medicineKey(ENTERAGRAM);
-  const dates = [...new Set(records.map(r => r.data || r).filter(log => log.date && enteragramDoses(log).length).map(log => log.date))];
-  if (!dates.length) return history;
-  const known = history.find(item => item.key === key);
-  const item = { ...(known || { key, name: ENTERAGRAM }), dates: [...new Set([...dates, ...(known?.dates || [])])].sort() };
-  return [...history.filter(other => other !== known), item];
+// Formula has its own section too. Its "dosage" is the total number of scoops in a day.
+const FORMULA = "Formula";
+// Formula varies more than a medicine does, so a change only counts between steady amounts
+const STEADY_FORMULA_DAYS = 3;
+
+function withOwnSections(history, records) {
+  const logs = records.map(r => r.data || r).filter(log => log.date);
+  const sections = [
+    [ENTERAGRAM, logs.filter(log => enteragramDoses(log).length).map(log => log.date)],
+    [FORMULA, Object.keys(getAllDailyTotals("formula", logs))]
+  ];
+  return sections.reduce((all, [name, dates]) => {
+    if (!dates.length) return all;
+    const key = medicineKey(name);
+    const known = all.find(item => item.key === key);
+    const item = { ...(known || { key, name, ownSection: true }), dates: [...new Set([...dates, ...(known?.dates || [])])].sort() };
+    return [...all.filter(other => other !== known), item];
+  }, history);
 }
 
 // "1 1/2 caps" becomes { count: 1.5, unit: "cap" }. Anything less clear is kept as text.
@@ -4689,6 +4750,11 @@ function doseTextOf(med) {
 
 // What was taken of one medicine on each day, oldest first: [[date, { times, amount }]]
 function getDailyDoses(key, records) {
+  if (key === medicineKey(FORMULA)) {
+    return Object.entries(getAllDailyTotals("formula", records)).sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, count]) => [date, { times: 1, amount: { count, unit: "scoop" } }]);
+  }
+
   const days = new Map();
   records.map(r => r.data || r).filter(log => log.date).forEach(log => {
     if (!days.has(log.date)) days.set(log.date, { timed: new Map(), morningMeds: [], eveningMeds: [], bedtimeMeds: [] });
@@ -4777,6 +4843,7 @@ function getDoseChanges(item, records) {
     const earlier = stretches.slice(0, i);
     const from = to.dose.amount ? earlier.reverse().find(s => s.dose.amount) : earlier.pop();
     if (!from || !from.dose.amount !== !to.dose.amount || isSameDose(from.dose, to.dose)) return [];
+    if (item.key === medicineKey(FORMULA) && Math.min(from.days, to.days) < STEADY_FORMULA_DAYS) return [];
     return [{ date: to.start, from, to }];
   }).reverse();
 }
@@ -4789,7 +4856,7 @@ function renderIntroCompare(mode, history, introduced, records) {
   if (!panel) return;
   panel.classList.remove("hidden");
   const word = INTRO_WORDS[mode].toLowerCase();
-  if (mode === "medicine") history = withEnteragram(history, records);
+  if (mode === "medicine") history = withOwnSections(history, records);
   else if (compareState.moment === "dose") compareState.moment = "first"; // only medicines have dosages
 
   if (!history.length) {
@@ -4822,7 +4889,7 @@ function renderIntroCompare(mode, history, introduced, records) {
       </label>
       <label>What to look at
         <select id="compare-stat">
-          ${Object.entries(COMPARE_STATS).map(([id, stat]) => `<option value="${id}">${stat.label}</option>`).join("")}
+          ${Object.entries(COMPARE_STATS).filter(([, stat]) => !stat.partOf).map(([id, stat]) => `<option value="${id}">${stat.menuLabel || stat.label}</option>`).join("")}
           <option value="all">Everything</option>
         </select>
       </label>
@@ -4835,7 +4902,8 @@ function renderIntroCompare(mode, history, introduced, records) {
   const byNewest = [...history].sort((a, b) => b.dates[0].localeCompare(a.dates[0]) || a.name.localeCompare(b.name));
   const groups = [
     [`New ${word}s`, byNewest.filter(item => newKeys.has(item.key))],
-    [`Other ${word}s`, byNewest.filter(item => !newKeys.has(item.key))]
+    [`Other ${word}s`, byNewest.filter(item => !newKeys.has(item.key) && !item.ownSection)],
+    ["Enteragram and formula", byNewest.filter(item => !newKeys.has(item.key) && item.ownSection)]
   ].filter(([, items]) => items.length);
 
   const itemSelect = panel.querySelector("#compare-item");
@@ -4899,8 +4967,10 @@ function showNoDoseChange(resultEl, item, history, records) {
   const others = history.filter(other => other.key !== item.key && getDoseChanges(other, records).length).map(other => other.name);
   resultEl.replaceChildren(...[
     `No dosage change found for ${item.name}.${known ? ` Latest dosage: ${formatDose(known)}.` : ""}`,
-    others.length ? `Medicines with a dosage change: ${others.join(", ")}.` : "",
-    "Dosages come from the Dosage box, an amount typed with the name, or how many times it was logged that day."
+    others.length ? `These have a dosage change: ${others.join(", ")}.` : "",
+    item.key === medicineKey(FORMULA)
+      ? `For formula, a change counts once the daily scoops stay the same for ${STEADY_FORMULA_DAYS} days, both before and after it.`
+      : "Dosages come from the Dosage box, an amount typed with the name, or how many times it was logged that day."
   ].filter(Boolean).map(text => {
     const p = document.createElement("p");
     p.className = "compare-note";
@@ -5034,7 +5104,7 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
   }
 
   const showAll = compareState.stat === "all";
-  const ids = showAll ? Object.keys(COMPARE_STATS) : [compareState.stat];
+  const ids = Object.keys(COMPARE_STATS).filter(id => showAll || id === compareState.stat || COMPARE_STATS[id].partOf === compareState.stat);
   const addTitle = (text, subtitleText) => {
     const title = document.createElement("h5");
     title.className = "compare-title";
@@ -5046,7 +5116,7 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
     }
     resultEl.append(title);
   };
-  addTitle(showAll ? "Everything" : COMPARE_STATS[ids[0]].label,
+  addTitle(showAll ? "Everything" : COMPARE_STATS[ids[0]].menuLabel || COMPARE_STATS[ids[0]].label,
     `(before and after ${item.name} ${event} on ${formatAvgDate(date)})`);
   resultEl.append(createCompareKey([
     { side: "Before", text: beforeText, period: before },
@@ -5060,7 +5130,7 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
   const fewest = Math.min(beforeLogged, afterLogged);
   if (fewest < 3) {
     addNote(`Too early to tell: only ${plural(fewest)} logged ${beforeLogged <= afterLogged ? "before" : "after"}.`, "compare-caution");
-  } else if (Math.abs(beforeLogged / beforeDays - afterLogged / afterDays) > 0.25 && ids.some(id => !COMPARE_STATS[id].rating)) {
+  } else if (Math.abs(beforeLogged / beforeDays - afterLogged / afterDays) > 0.25 && ids.some(id => !COMPARE_STATS[id].rating && !COMPARE_STATS[id].kinds?.share)) {
     addNote("One side has many more days without a log, which can make its averages look lower than they were.", "compare-caution");
   }
 
@@ -5070,11 +5140,91 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
     return diff === 0 ? "No change" : `${diff > 0 ? "▲ +" : "▼ −"}${Math.abs(diff)}${unit}`;
   };
 
+  const addDetails = (rows, note) => {
+    const details = document.createElement("details");
+    details.className = "compare-numbers";
+    details.innerHTML = `<summary>More details</summary>
+      <table class="compare-table">
+        <thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+        <tbody>${rows.map(([label, ...cells]) =>
+          `<tr><th scope="row">${escapeHtml(label)}</th>${cells.map(text => `<td>${text}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table>
+      ${note ? `<p class="compare-note">${note}</p>` : ""}`;
+    resultEl.append(details);
+  };
+  const loggedRow = ["Days with a log", `${beforeLogged} of ${beforeDays}`, `${afterLogged} of ${afterDays}`, ""];
+  const averageNote = "The average counts days without an entry as 0. Most and least only use logged days.";
+  const missingText = (hasBefore, hasAfter) => !hasBefore ? "Nothing recorded before, so there is nothing to compare with."
+    : !hasAfter ? "Nothing recorded after, so there is nothing to compare yet." : "";
+  const totalRows = (a, b, names) => ["average", "highest", "lowest"].map((key, i) =>
+    [names[i], a ? exact(a[key]) : "–", b ? exact(b[key]) : "–", a && b ? describeChange(a[key], b[key]) : "–"]);
+
+  // Pain, mood, behavior and color: which kinds became more or less common
+  const showKinds = (stat) => {
+    const { kinds } = stat;
+    const a = summarizeKinds(kinds, records, before);
+    const b = summarizeKinds(kinds, records, after);
+    const hidden = new Set((kinds.detailsOnly || []).map(name => name.toLowerCase()));
+    const countOf = (side, key) => side.counts.get(key)?.count || 0;
+    const valueOf = (side, key) => kinds.share ? (side.total ? countOf(side, key) / side.total * 100 : null)
+      : (side.hasLogs ? countOf(side, key) / side.days : null);
+
+    const names = new Map([...(kinds.fixed || []), ...(kinds.detailsOnly || [])].map(name => [name.toLowerCase(), name]));
+    const extra = new Map([...a.counts, ...b.counts].filter(([key]) => !names.has(key)).map(([key, kind]) => [key, kind.name]));
+    const common = key => (valueOf(a, key) || 0) + (valueOf(b, key) || 0);
+    [...extra].sort(([x], [y]) => common(y) - common(x)).forEach(([key, name]) => names.set(key, name));
+
+    if (!a.total && !b.total) {
+      addNote(`${stat.none} before or after.`, "compare-summary");
+    } else {
+      const shown = [...names.keys()].filter(key => !hidden.has(key)).slice(0, 6);
+      const highest = Math.max(...shown.flatMap(key => [valueOf(a, key) || 0, valueOf(b, key) || 0]));
+      const places = kinds.share ? 1 : highest < 1 ? 100 : 10;
+      const round = n => Math.round(n * places) / places;
+      const changes = shown.map(key => [key, round(valueOf(b, key) || 0) - round(valueOf(a, key) || 0)])
+        .sort(([, x], [, y]) => Math.abs(y) - Math.abs(x));
+      const list = wanted => changes.filter(([, diff]) => wanted(diff)).slice(0, 2)
+        .map(([key]) => kinds.keepCase ? names.get(key) : key).join(" and ");
+      const more = list(diff => diff > 0);
+      const less = list(diff => diff < 0);
+      const summary = [more && `more ${more}`, less && `less ${less}`].filter(Boolean).join(", ") || "about the same";
+      const missing = kinds.share ? missingText(a.total, b.total) : missingText(a.hasLogs, b.hasLogs);
+      addNote(missing || `${capitalize(summary)} ${since}.`, "compare-summary");
+      addNote(kinds.what);
+      resultEl.append(createCompareGraph(shown.map(key => ({ label: names.get(key), before: valueOf(a, key), after: valueOf(b, key) })),
+        kinds.share ? 100 : highest, value => `${round(value)}${kinds.share ? "%" : ""}`));
+      const left = names.size - hidden.size - shown.length;
+      if (left > 0) addNote(`${left} less common ${left === 1 ? "one is" : "ones are"} under More details.`);
+    }
+
+    const cell = (side, key) => {
+      const value = valueOf(side, key);
+      return value === null ? "–" : `${countOf(side, key)} (${kinds.share ? `${Math.round(value)}%` : `${exact(value)} a day`})`;
+    };
+    const change = key => {
+      const [from, to] = [valueOf(a, key), valueOf(b, key)];
+      if (from === null || to === null) return "–";
+      return kinds.share ? describeChange(Math.round(from), Math.round(to), "%") : describeChange(from, to);
+    };
+    addDetails([
+      ...[...names].map(([key, name]) => [name, hidden.has(key) && !kinds.share ? String(countOf(a, key)) : cell(a, key),
+        hidden.has(key) && !kinds.share ? String(countOf(b, key)) : cell(b, key), hidden.has(key) ? "" : change(key)]),
+      ...(stat.count ? totalRows(summarizeStat(stat, records, before), summarizeStat(stat, records, after),
+        [`All ${stat.noun[1]} per day`, "Most in one day", "Least in one day"]) : []),
+      loggedRow
+    ], stat.count ? averageNote : "");
+  };
+
   ids.forEach(id => {
     const stat = COMPARE_STATS[id];
+    if (ids.length > 1) addTitle(stat.label);
+    if (stat.kinds) {
+      showKinds(stat);
+      return;
+    }
+
     const a = summarizeStat(stat, records, before);
     const b = summarizeStat(stat, records, after);
-    if (showAll) addTitle(stat.label);
     const addSummary = text => addNote(text, "compare-summary");
 
     if (!a && !b) {
@@ -5087,12 +5237,15 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
     }
 
     // The main point in one sentence, then the bars it comes from
-    const missing = !a ? "Nothing recorded before, so there is nothing to compare with."
-      : !b ? "Nothing recorded after, so there is nothing to compare yet." : "";
+    const missing = missingText(a, b);
     if (stat.groups) {
       const normal = stat.groups.findIndex(([label]) => /^normal/i.test(label));
       const [from, to] = [a?.groups[normal].percent, b?.groups[normal].percent];
-      addSummary(missing || (from === to ? `Normal bowel movements stayed at ${from}% ${since}.`
+      // Hard turning into loose matters too, even when just as many were normal
+      const looser = (b?.groups[normal + 1].percent || 0) - (a?.groups[normal + 1].percent || 0);
+      addSummary(missing || (from === to ? (Math.abs(looser) > 1
+        ? `${looser > 0 ? "More loose, less hard" : "More hard, less loose"} bowel movements ${since}.`
+        : `Normal bowel movements stayed at ${from}% ${since}.`)
         : `Normal bowel movements went ${to > from ? "up" : "down"} from ${from}% to ${to}% ${since}.`));
       addNote("How many out of all bowel movements were each kind:");
       resultEl.append(createCompareGraph(stat.groups.map(([label], i) => ({
@@ -5114,27 +5267,13 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
       }], highest, value => String(round(value))));
     }
 
-    const cell = value => value === undefined ? "–" : exact(value);
     const groupCell = group => group ? `${group.count} (${group.percent}%)` : "–";
-    const rowNames = stat.rating ? ["Average type (1-7)", "Highest type", "Lowest type"]
-      : ["Average per day", "Most in one day", "Least in one day"];
-    const rows = [
-      ...["average", "highest", "lowest"].map((key, i) =>
-        [rowNames[i], cell(a?.[key]), cell(b?.[key]), a && b ? describeChange(a[key], b[key]) : "–"]),
+    addDetails([
+      ...totalRows(a, b, stat.rating ? ["Average type (1-7)", "Highest type", "Lowest type"] : ["Average per day", "Most in one day", "Least in one day"]),
       ...(stat.groups || []).map(([label], i) =>
         [label, groupCell(a?.groups[i]), groupCell(b?.groups[i]), a && b ? describeChange(a.groups[i].percent, b.groups[i].percent, "%") : "–"]),
-      ["Days with a log", `${beforeLogged} of ${beforeDays}`, `${afterLogged} of ${afterDays}`, ""]
-    ];
-    const details = document.createElement("details");
-    details.className = "compare-numbers";
-    details.innerHTML = `<summary>More details</summary>
-      <table class="compare-table">
-        <thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
-        <tbody>${rows.map(([label, ...cells]) =>
-          `<tr><th scope="row">${label}</th>${cells.map(text => `<td>${text}</td>`).join("")}</tr>`).join("")}</tbody>
-      </table>
-      ${stat.rating ? "" : '<p class="compare-note">The average counts days without an entry as 0. Most and least only use logged days.</p>'}`;
-    resultEl.append(details);
+      loggedRow
+    ], stat.rating ? "" : averageNote);
   });
 
   addNote("This shows what changed around the same time, not what caused it.");
