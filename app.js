@@ -324,6 +324,9 @@ onAuthStateChanged(auth, (user) => {
     clearCustomFoodsAndEnzymes();
     medicineGroups = { same: {}, different: {} };
     currentMedicineLists = null;
+    correlationState = { ...DEFAULT_CORRELATION, results: [...DEFAULT_CORRELATION.results] };
+    correlationCache = { records: null, groups: null, data: null };
+    clearCorrelations();
     document.getElementById("dashboard").classList.add("hidden");
     document.getElementById("auth-card")?.classList.remove("hidden");
   }
@@ -1857,13 +1860,20 @@ closeAnalyticsBtn?.addEventListener("click", () => {
 // Attach listeners to date inputs
 document.getElementById("analytics-start-date")?.addEventListener("change", () => {
     window.activeCalendarMonth = null; // Reset to auto-select initial month
+    useDatesInCorrelations();
     renderAnalyticsChart();
 });
   
   document.getElementById("analytics-end-date")?.addEventListener("change", () => {
     window.activeCalendarMonth = null;
+    useDatesInCorrelations();
     renderAnalyticsChart();
 });
+
+// Changing From / To while looking at correlations means those are the dates to compare
+function useDatesInCorrelations() {
+  if (document.getElementById("analytics-view-select")?.value === "correlations") correlationState.days = "range";
+}
 
 openAnalyticsBtn?.addEventListener("click", () => {
     setActiveTab(openAnalyticsBtn);
@@ -2324,8 +2334,7 @@ function renderAveragePanel(view, records) {
 }
 
 // Searchable replacement UI for the analysis-view dropdown (the <select> stays as the source of truth)
-(function setupSearchableViewSelect() {
-  const select = document.getElementById("analytics-view-select");
+function makeSelectSearchable(select, placeholder, extraStyle = "") {
   if (!select || select.dataset.searchable) return;
   select.dataset.searchable = "1";
 
@@ -2334,8 +2343,9 @@ function renderAveragePanel(view, records) {
   const input = document.createElement("input");
   input.type = "text";
   input.autocomplete = "off";
-  input.placeholder = "Search analysis views...";
-  input.style.cssText = "width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: 20px; border: 1px solid var(--accent-strong); background: var(--surface); font-weight: bold; font-size: 0.95rem; color: var(--heading); margin: 0;";
+  input.placeholder = placeholder;
+  if (select.getAttribute("aria-label")) input.setAttribute("aria-label", select.getAttribute("aria-label"));
+  input.style.cssText = "width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: 20px; border: 1px solid var(--accent-strong); background: var(--surface); font-weight: bold; font-size: 0.95rem; color: var(--heading); margin: 0;" + extraStyle;
   const list = document.createElement("div");
   list.style.cssText = "display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; max-height: 70vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--accent-strong); border-radius: 8px; z-index: 50; box-shadow: 0 4px 12px rgba(0,0,0,0.15);";
 
@@ -2343,7 +2353,8 @@ function renderAveragePanel(view, records) {
   select.parentNode.insertBefore(wrap, select);
   wrap.append(input, list, select);
 
-  const options = Array.from(select.options).map(o => ({ value: o.value, label: o.textContent.trim() }));
+  const options = Array.from(select.options).map(o => ({ value: o.value, label: o.textContent.trim(), group: o.parentElement.label || "" }));
+  let items = [];
   let highlighted = -1;
   let shown = [];
 
@@ -2351,31 +2362,46 @@ function renderAveragePanel(view, records) {
 
   const render = (query) => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = options.filter(o => words.every(w => o.label.toLowerCase().includes(w)));
+    shown = options.filter(o => words.every(w => `${o.label} ${o.group}`.toLowerCase().includes(w)));
     highlighted = shown.length ? 0 : -1;
     list.innerHTML = "";
+    items = [];
     if (!shown.length) {
       const none = document.createElement("div");
-      none.textContent = "No matching views";
+      none.textContent = "No matches";
       none.style.cssText = "padding: 4px 12px; color: var(--text-5); font-size: 0.85rem;";
       list.appendChild(none);
       return;
     }
     shown.forEach((o, i) => {
+      if (o.group && o.group !== shown[i - 1]?.group) {
+        const heading = document.createElement("div");
+        heading.textContent = o.group;
+        heading.style.cssText = "margin-top: 4px; padding: 4px 12px; font-size: 0.8rem; font-weight: bold; color: var(--text-3); background: var(--surface-3);";
+        heading.addEventListener("mousedown", ev => ev.preventDefault());
+        list.appendChild(heading);
+      }
       const item = document.createElement("div");
       item.textContent = o.label;
       item.dataset.index = i;
-      item.style.cssText = "padding: 3px 12px; cursor: pointer; font-size: 0.85rem; line-height: 1.3; color: var(--heading);" +
-        (o.value === select.value ? " font-weight: bold;" : "");
+      item.style.cssText = "display: flex; justify-content: space-between; gap: 8px; padding: 3px 12px; cursor: pointer; font-size: 0.85rem; font-weight: bold; line-height: 1.3; color: var(--heading);";
+      if (o.value === select.value) {
+        const mark = document.createElement("span");
+        mark.textContent = "✓";
+        mark.setAttribute("aria-label", "selected");
+        mark.style.color = "var(--link)";
+        item.append(mark);
+      }
       item.addEventListener("mousedown", (ev) => { ev.preventDefault(); choose(o); });
       item.addEventListener("mouseenter", () => { highlighted = i; paint(); });
+      items.push(item);
       list.appendChild(item);
     });
     paint();
   };
 
   const paint = () => {
-    Array.from(list.children).forEach((el, i) => {
+    items.forEach((el, i) => {
       el.style.background = i === highlighted ? "var(--hover)" : "var(--surface)";
     });
   };
@@ -2401,7 +2427,7 @@ function renderAveragePanel(view, records) {
       if (!shown.length) return;
       highlighted = (highlighted + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
       paint();
-      list.children[highlighted]?.scrollIntoView({ block: "nearest" });
+      items[highlighted]?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (shown[highlighted]) choose(shown[highlighted]);
@@ -2410,7 +2436,9 @@ function renderAveragePanel(view, records) {
       input.blur();
     }
   });
-})();
+  return { refresh: () => { input.value = currentLabel(); } };
+}
+makeSelectSearchable(document.getElementById("analytics-view-select"), "Search analysis views...");
 
 async function renderAnalyticsChart() {
   let startDate = document.getElementById("analytics-start-date")?.value;
@@ -2434,6 +2462,7 @@ async function renderAnalyticsChart() {
   if (avgPanel) avgPanel.style.display = "none";
   document.getElementById("intro-compare")?.classList.add("hidden");
   document.getElementById("medicine-matches")?.classList.add("hidden");
+  clearCorrelations();
 
   const titleCard = chartTitle?.closest(".card") || chartTitle?.parentElement;
   const canvasCard = canvas?.closest(".card") || canvas?.parentElement;
@@ -2441,6 +2470,15 @@ async function renderAnalyticsChart() {
   const viewSelect = document.getElementById("analytics-view-select");
   const activeView = viewSelect ? viewSelect.value : (window.activeAnalyticsTab || "pain");
   const records = window.allRecords || allPastRecords || [];
+
+  // The correlations view has its own controls and graphs, so the chart and calendar make room
+  const calendarCard = document.getElementById("calendar-grid")?.parentElement;
+  if (calendarCard) calendarCard.style.display = activeView === "correlations" ? "none" : "block";
+  if (activeView === "correlations") {
+    if (titleCard) titleCard.style.display = "none";
+    renderCorrelations(records, startDate, endDate);
+    return;
+  }
 
   // Toggle chart container visibility based on active view
   const introMode = { food: "food", foods: "food", enzyme: "enzyme", medicine: "medicine" }[activeView];
@@ -4981,7 +5019,7 @@ function showNoDoseChange(resultEl, item, history, records) {
 
 // Before/After bars. rows: [{ label, before, after }], where null means nothing recorded.
 // The label says what the bars measure, and format turns a value into the text beside its bar.
-function createCompareGraph(rows, max, format) {
+function createCompareGraph(rows, max, format, sides = [{ side: "Before", color: "before" }, { side: "After", color: "after" }]) {
   const graph = document.createElement("div");
   graph.className = "compare-graph";
   rows.forEach(row => {
@@ -4992,7 +5030,7 @@ function createCompareGraph(rows, max, format) {
     label.textContent = row.label;
     group.append(label);
 
-    [["Before", row.before], ["After", row.after]].forEach(([side, value]) => {
+    [[sides[0], row.before], [sides[1], row.after]].forEach(([{ side, color }, value]) => {
       const line = document.createElement("div");
       line.className = "compare-line";
       const name = document.createElement("span");
@@ -5000,7 +5038,7 @@ function createCompareGraph(rows, max, format) {
       const track = document.createElement("div");
       track.className = "compare-track";
       const bar = document.createElement("div");
-      bar.className = `compare-bar ${side.toLowerCase()}`;
+      bar.className = `compare-bar ${color}`;
       bar.style.setProperty("--share", value && max ? value / max : 0);
       const number = document.createElement("span");
       number.textContent = value === null ? "Nothing recorded" : format(value);
@@ -5018,17 +5056,20 @@ function createCompareGraph(rows, max, format) {
 function createCompareKey(sides) {
   const key = document.createElement("div");
   key.className = "compare-key";
-  sides.forEach(({ side, text, period }) => {
+  sides.forEach(({ side, text, period, color = side.toLowerCase() }) => {
     const swatch = document.createElement("span");
-    swatch.className = `compare-swatch ${side.toLowerCase()}`;
+    swatch.className = `compare-swatch ${color}`;
     const words = document.createElement("div");
     const name = document.createElement("strong");
     name.textContent = side;
-    const dates = document.createElement("div");
-    dates.className = "compare-dates";
-    dates.textContent = period.start === period.end ? formatAvgDate(period.start)
-      : `${formatAvgDate(period.start)} – ${formatAvgDate(period.end)}`;
-    words.append(name, `: ${text}`, dates);
+    words.append(name, `: ${text}`);
+    if (period) {
+      const dates = document.createElement("div");
+      dates.className = "compare-dates";
+      dates.textContent = period.start === period.end ? formatAvgDate(period.start)
+        : `${formatAvgDate(period.start)} – ${formatAvgDate(period.end)}`;
+      words.append(dates);
+    }
     key.append(swatch, words);
   });
   return key;
@@ -5277,6 +5318,829 @@ function showComparison(resultEl, item, records, { hasStopped = false, change = 
   });
 
   addNote("This shows what changed around the same time, not what caused it.");
+}
+
+// ---------- View Correlations ----------
+// A "factor" is one thing that can be compared, with one value per logged day:
+// { id, label, group, family, name, yesNo, noun, values: Map(date -> number) }
+// A date missing from values means it isn't known for that day, so the day is skipped.
+// "family" marks factors that measure the same thing, such as all pain and severe pain.
+
+const RESULT_FAMILIES = ["bm", "pain", "mood", "behavior", "summary", "sleep"];
+const MIN_CORRELATION_DAYS = 5; // on each side, before a link is called one
+
+// Listed first in the menus; the finer details of each come after, in their own groups
+const MAIN_FACTORS = ["pain", "behavior", "bm", "sleep", "soup", "solid", "formula", "water", "walk", "food:new", "enzyme:new", "medicine:new"];
+
+const DEFAULT_CORRELATION = {
+  cause: "pain", results: ["behavior"], lag: "0", split: "auto", threshold: "",
+  days: "all", only: "", measure: "average", show: "bars", optionsOpen: false
+};
+let correlationState = { ...DEFAULT_CORRELATION, results: [...DEFAULT_CORRELATION.results] };
+let correlationCache = { records: null, groups: null, data: null };
+
+// Every factor found in the logs. Working them out takes a moment, so they are kept until the logs change.
+function getCorrelationData(records) {
+  if (correlationCache.records !== records || correlationCache.groups !== medicineGroups) {
+    correlationCache = { records, groups: medicineGroups, data: buildCorrelationData(records) };
+  }
+  return correlationCache.data;
+}
+
+function buildCorrelationData(records) {
+  const byDate = new Map();
+  records.map(r => r.data || r).filter(log => log.date).forEach(log => {
+    byDate.set(log.date, [...(byDate.get(log.date) || []), log]);
+  });
+  const days = [...byDate.keys()].sort();
+  const factors = new Map();
+
+  const add = (factor, valueOf) => {
+    const values = new Map();
+    days.forEach(date => {
+      const value = valueOf(byDate.get(date), date);
+      if (value !== null && value !== undefined && !Number.isNaN(value)) values.set(date, value);
+    });
+    if (values.size) factors.set(factor.id, { ...factor, values });
+  };
+  // One factor for each kind of entry. unknownIfNone: a day with no entries at all is skipped, not 0.
+  const addKinds = (list, fixed, toFactor, { unknownIfNone = false } = {}) => {
+    const entries = new Map(days.map(date => [date, byDate.get(date).flatMap(list)]));
+    const names = new Map(fixed.map(name => [name.toLowerCase(), name]));
+    [...entries.values()].flat().forEach(name => {
+      if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), capitalize(name));
+    });
+    names.forEach((name, key) => add(toFactor(name, key), (logs, date) => {
+      const all = entries.get(date);
+      return unknownIfNone && !all.length ? null : all.filter(entry => entry.toLowerCase() === key).length;
+    }));
+  };
+
+  // Bowel movements
+  const bmsOf = log => entriesOf(log.bowelMovements).filter(b => b.type && b.type !== "No BM");
+  const bm = { group: "Bowel movement details", family: "bm" };
+  add({ ...bm, id: "bm", label: "Bowel movements", name: "bowel movements", noun: "bowel movements" },
+    logs => logs.flatMap(bmsOf).length);
+  BM_TYPE_GROUPS.forEach(([label, from, to]) => {
+    const name = `${label.split(" ")[0].toLowerCase()} bowel movements`;
+    add({ ...bm, id: `bm:${label.split(" ")[0].toLowerCase()}`, label: `${capitalize(name)} ${label.slice(label.indexOf("("))}`, name, noun: name },
+      logs => logs.flatMap(bmsOf).filter(b => parseFloat(b.type) >= from && parseFloat(b.type) <= to).length);
+  });
+  add({ ...bm, id: "bm:type", label: "Bowel movement type, average (1 hard to 7 loose)", name: "bowel movement type", noun: "average type", rating: true, phrase: more => `${more ? "looser" : "harder"} bowel movements` }, logs => {
+    const types = logs.flatMap(bmsOf).map(b => parseFloat(b.type)).filter(n => !Number.isNaN(n));
+    return types.length ? types.reduce((sum, n) => sum + n, 0) / types.length : null;
+  });
+  add({ ...bm, id: "bm:none", label: "No bowel movement that day", name: "no bowel movement", yesNo: true, withText: "days with no bowel movement", withoutText: "days with a bowel movement", phrase: more => `days with no bowel movement ${more ? "more" : "less"} often` },
+    logs => logs.flatMap(bmsOf).length ? 0 : 1);
+  addKinds(log => bmsOf(log).map(b => textOf(b, "color")).filter(Boolean), [], (name, key) =>
+    ({ ...bm, id: `bm:color:${key}`, label: `${name} bowel movements (color)`, name: `${key} bowel movements`, noun: `${key} bowel movements` }), { unknownIfNone: true });
+  const sizes = { S: "Small", M: "Medium", L: "Large" };
+  addKinds(log => bmsOf(log).map(b => sizes[b.amount]).filter(Boolean), [], (name, key) =>
+    ({ ...bm, id: `bm:size:${key}`, label: `${name} bowel movements (size)`, name: `${key} bowel movements`, noun: `${key} bowel movements` }), { unknownIfNone: true });
+
+  // Pain, mood, behavior and how the day went
+  const pain = { group: "Pain levels", family: "pain" };
+  add({ ...pain, id: "pain", label: "Pain", name: "pain", noun: "pain logs" },
+    logs => logs.flatMap(painLevelsOf).filter(level => level !== "No pain").length);
+  addKinds(log => painLevelsOf(log).filter(level => level !== "No pain"), ["Minor pain", "Medium pain", "Severe pain"], (name, key) =>
+    ({ ...pain, id: `pain:${key}`, label: name, name: key, noun: `${key} logs` }));
+  addKinds(COMPARE_STATS.mood.kinds.list, COMPARE_STATS.mood.kinds.fixed, (name, key) =>
+    ({ group: "Mood", family: "mood", id: `mood:${key}`, label: `${name} mood`, name: `${name} mood`, noun: `${name} logs` }), { unknownIfNone: true });
+  const behavior = { group: "Each behavior", family: "behavior" };
+  add({ ...behavior, id: "behavior", label: "Behaviors", name: "behaviors", noun: "behavior logs" }, logs => logs.flatMap(behaviorsOf).length);
+  addKinds(behaviorsOf, [], (name, key) => ({ ...behavior, id: `behavior:${key}`, label: name, name: key, noun: `${key} logs` }));
+  const summariesOf = log => [cleanItemName(log.daySummaryStatus || log.daySummary || log.summary)].filter(Boolean);
+  addKinds(summariesOf, [], (name, key) => ({
+    group: "Day summary", family: "summary", id: `summary:${key}`, label: `Day rated ${name}`, name: `days rated ${name}`, yesNo: true,
+    withText: `days rated ${name}`, withoutText: `days not rated ${name}`, phrase: more => `days rated ${name} ${more ? "more" : "less"} often`
+  }), { unknownIfNone: true });
+
+  // Food and drink, sleep and walking
+  const drinks = "Food and drink";
+  const totalsOf = view => { const totals = getAllDailyTotals(view, records); return (logs, date) => totals[date]; };
+  const formula = totalsOf("formula");
+  const water = totalsOf("water");
+  add({ group: drinks, family: "formula", id: "formula", label: "Formula (scoops)", name: "formula", noun: "scoops of formula" }, (logs, date) => formula(logs, date) || 0);
+  add({ group: drinks, family: "water", id: "water", label: "Water (cups)", name: "water", noun: "cups of water" }, (logs, date) => water(logs, date) || 0);
+  add({ group: drinks, family: "soup", id: "soup", label: "Soup", name: "soup", noun: "soups" },
+    logs => logs.flatMap(log => entriesOf(log.soups)).filter(soup => entriesOf(soup.ingredients).length || soup.name).length);
+  const solidDays = getSolidFoodDays(records);
+  add({ group: drinks, family: "solid", id: "solid", label: "Solid food", name: "solid food", yesNo: true }, (logs, date) => solidDays.has(date) ? 1 : 0);
+  add({ group: "Sleep and activity", family: "sleep", id: "sleep", label: "Sleep (hours)", name: "sleep", noun: "hours of sleep", amount: true }, totalsOf("sleep"));
+  add({ group: "Sleep and activity", family: "walk", id: "walk", label: "Walking (minutes)", name: "walking", noun: "minutes of walking", amount: true }, totalsOf("walk"));
+  addKinds(log => [...new Set(entriesOf(log.activities).map(activity => textOf(activity, "name", "activity")).filter(Boolean))], [], (name, key) =>
+    ({ group: "Activities", family: `activity:${key}`, id: `activity:${key}`, label: name, name, yesNo: true }));
+
+  // Each food, enzyme and medicine, and days when a new one was tried
+  [["food", "Foods"], ["enzyme", "Enzymes"], ["medicine", "Medicines"]].forEach(([mode, group]) => {
+    let history = getItemHistory(mode, records);
+    if (mode === "medicine") history = withOwnSections(history, records).filter(item => !(item.ownSection && item.name === FORMULA));
+
+    const firstDays = new Set(history.map(item => item.dates[0]).filter(date => date !== days[0]));
+    if (firstDays.size) {
+      add({ group, family: `${mode}:new`, id: `${mode}:new`, label: `Any new ${mode} tried`, name: `a new ${mode}`, yesNo: true, withText: `days a new ${mode} was tried`, withoutText: `days without a new ${mode}`, phrase: more => `new ${mode}s ${more ? "more" : "less"} often` },
+        (logs, date) => firstDays.has(date) ? 1 : 0);
+    }
+
+    [...history].sort((a, b) => a.name.localeCompare(b.name)).forEach(item => {
+      const had = new Set(item.dates);
+      const family = `${mode}:${item.key}`;
+      add({ group, family, id: `${mode}:item:${item.key}`, label: item.name, name: item.name, yesNo: true }, (logs, date) => had.has(date) ? 1 : 0);
+      if (mode === "medicine") addDosageFactor(item, family);
+    });
+  });
+
+  // The amount taken, on days it was taken. A blank amount means the same as last time, like in "What changed?".
+  function addDosageFactor(item, family) {
+    const doses = getDailyDoses(item.key, records);
+    const known = doses.filter(([, dose]) => dose.amount?.count !== undefined);
+    const units = new Map();
+    known.forEach(([, { amount }]) => { if (amount.unit) units.set(amount.unit, (units.get(amount.unit) || 0) + 1); });
+    const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+    const amounts = new Map();
+    let last = null;
+    doses.forEach(([date, dose]) => {
+      if (dose.amount) last = dose.amount.count !== undefined && (!dose.amount.unit || dose.amount.unit === unit) ? dose : null;
+      else if (last && last.times !== dose.times) last = null;
+      if (last) amounts.set(date, last.amount.count);
+    });
+    const factor = { group: "Medicine dosages", family, id: `dose:${item.key}`, name: `${item.name} dosage`, amount: true, phrase: more => `${more ? "higher" : "lower"} ${item.name} dosage` };
+    if (new Set(amounts.values()).size > 1) {
+      const plural = formatDose({ times: 1, amount: { count: 2, unit } }).replace(/^2 ?/, "").replace(/ ?a day$/, "");
+      add({ ...factor, label: `${item.name} dosage${plural ? ` (${plural} a day)` : " a day"}`, noun: plural ? `${plural} of ${item.name}` : item.name }, (logs, date) => amounts.get(date));
+    } else if (!known.length && new Set(doses.map(([, dose]) => dose.times)).size > 1) {
+      const times = new Map(doses.map(([date, dose]) => [date, dose.times]));
+      add({ ...factor, label: `${item.name} (times a day)`, noun: `doses of ${item.name}` }, (logs, date) => times.get(date));
+    }
+  }
+
+  return { days, factors };
+}
+
+const averageOf = list => list.reduce((sum, n) => sum + n, 0) / list.length;
+
+// How closely two lists of numbers move together, from -1 to 1
+function correlate(xs, ys) {
+  const [mx, my] = [averageOf(xs), averageOf(ys)];
+  let xy = 0, xx = 0, yy = 0;
+  xs.forEach((x, i) => {
+    xy += (x - mx) * (ys[i] - my);
+    xx += (x - mx) ** 2;
+    yy += (ys[i] - my) ** 2;
+  });
+  return xx && yy ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : 0;
+}
+
+// Splits the days in two by the first factor. Returns null if every day was the same.
+function splitCorrelationDays(factor, pairs, { split, threshold }) {
+  const { name, noun } = factor;
+  if (factor.yesNo && split === "since") {
+    const first = [...factor.values].find(([, value]) => value > 0)?.[0];
+    return { sides: ["Before", "After"], isHigh: pair => pair.date >= first, grouped: true, since: true,
+      low: `days before ${name} was first logged`, high: `days since ${name} was first logged` };
+  }
+  const withIt = { sides: ["Without", "With"], isHigh: pair => pair.x > 0,
+    low: factor.withoutText || `days without ${name}`, high: factor.withText || `days with ${name}` };
+  if (factor.yesNo) return withIt;
+
+  if (split === "custom" && threshold !== "" && Number.isFinite(Number(threshold))) {
+    const limit = Number(threshold);
+    return { sides: ["Below", "At least"], isHigh: pair => pair.x >= limit, grouped: true,
+      low: factor.rating ? `days with an ${noun} below ${limit}` : `days with less than ${limit} ${noun}`,
+      high: factor.rating ? `days with an ${noun} of at least ${limit}` : `days with at least ${limit} ${noun}` };
+  }
+
+  const values = pairs.map(pair => pair.x).sort((a, b) => a - b);
+  if (!values.length || values[0] === values[values.length - 1]) return null;
+  const middle = values[Math.floor((values.length - 1) / 2)];
+  if (!factor.amount && !factor.rating && values[0] === 0 && (middle === 0 || values.filter(v => v === 0).length >= values.length / 4)) return withIt;
+
+  const above = values.some(v => v > middle);
+  const shown = Math.round(middle * 100) / 100;
+  if (above) {
+    return { sides: ["Lower", "Higher"], isHigh: pair => pair.x > middle,
+      low: factor.rating ? `days with an ${noun} of ${shown} or lower` : `days with ${shown} ${noun} or less`,
+      high: factor.rating ? `days with an ${noun} above ${shown}` : `days with more than ${shown} ${noun}` };
+  }
+  return { sides: ["Lower", "Higher"], isHigh: pair => pair.x >= middle,
+    low: factor.rating ? `days with an ${noun} below ${shown}` : `days with less than ${shown} ${noun}`,
+    high: factor.rating ? `days with an ${noun} of at least ${shown}` : `days with at least ${shown} ${noun}` };
+}
+
+// Compares two factors over the chosen days
+function analyzeCorrelation(cause, result, data, options) {
+  const lag = cause.yesNo && options.split === "since" ? 0 : Number(options.lag) || 0;
+  const share = result.yesNo || (options.measure === "share" && !result.amount && !result.rating);
+  const pairs = [];
+  options.dates.forEach(date => {
+    const x = cause.values.get(date);
+    const resultDate = lag ? shiftDate(date, lag) : date;
+    const y = result.values.get(resultDate);
+    if (x !== undefined && y !== undefined) pairs.push({ date, resultDate, x, y: share ? (y > 0 ? 1 : 0) : y });
+  });
+
+  const split = splitCorrelationDays(cause, pairs, options);
+  if (!split) return { cause, result, lag, share, pairs, status: pairs.length ? "same" : "early", low: [], high: [] };
+  pairs.forEach(pair => { pair.isHigh = split.isHigh(pair); });
+  const low = pairs.filter(pair => !pair.isHigh);
+  const high = pairs.filter(pair => pair.isHigh);
+  const analysis = { cause, result, lag, share, pairs, split, low, high, score: 0, status: "none",
+    lowAverage: low.length ? averageOf(low.map(pair => pair.y)) : null,
+    highAverage: high.length ? averageOf(high.map(pair => pair.y)) : null };
+  if (Math.min(low.length, high.length) < MIN_CORRELATION_DAYS) return { ...analysis, status: "early" };
+
+  // Yes/no and hand-picked splits compare the two groups; otherwise the actual amounts are used
+  const xs = pairs.map(pair => cause.yesNo || split.grouped ? Number(pair.isHigh) : pair.x);
+  const ys = pairs.map(pair => pair.y);
+  const score = correlate(xs, ys);
+
+  // Days next to each other are often alike, so a long streak is worth less than its number of days
+  const alike = list => list.length > 2 ? correlate(list.slice(0, -1), list.slice(1)) : 0;
+  const repeat = Math.max(0, alike(xs) * alike(ys));
+  const worth = Math.max(3, pairs.length * (1 - repeat) / (1 + repeat));
+  const certainty = Math.abs(score) * Math.sqrt((worth - 2) / Math.max(1e-9, 1 - score * score));
+
+  const more = analysis.highAverage > analysis.lowAverage;
+  const sameDirection = score !== 0 && (score > 0) === more && analysis.highAverage !== analysis.lowAverage;
+  if (worth < MIN_CORRELATION_DAYS && Math.abs(score) >= 0.3) Object.assign(analysis, { status: "once", regular: alike(xs) < 0 }); // a few long streaks, or steady back and forth
+  else if (certainty >= 2 && sameDirection) analysis.status = "link";
+  return { ...analysis, score, certainty, more };
+}
+
+const correlationWhen = ({ lag, split }) => split.since ? split.high.replace(/^days /, "")
+  : lag === 0 ? `on ${split.high}` : `${lag === 1 ? "the day" : `${lag} days`} after ${split.high.replace(/^days/, "a day")}`;
+
+function describeChange({ result, more }) {
+  return result.phrase ? result.phrase(more) : result.yesNo ? `${result.name} ${more ? "more" : "less"} often` : `${more ? "more" : /(movements|behaviors)$/.test(result.name) ? "fewer" : "less"} ${result.name}`;
+}
+
+const describeCorrelation = analysis => `${capitalize(describeChange(analysis))} ${correlationWhen(analysis)}`;
+
+function describeStrength(score) {
+  const size = Math.abs(score);
+  return size >= 0.5 ? "Strong link ●●●" : size >= 0.3 ? "Moderate link ●●○" : "Weak link ●○○";
+}
+
+const CORRELATION_NOTE = "A link means two things tend to happen together. It doesn't show that one causes the other.";
+
+function renderCorrelations(records, startDate, endDate) {
+  const panel = document.getElementById("correlations");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  destroyCorrelationCharts(panel);
+  const state = correlationState;
+  const data = getCorrelationData(records);
+  const { factors, days } = data;
+
+  if (!days.length) {
+    panel.innerHTML = `<h4>View Correlations</h4><p class="compare-note">Once there are saved logs, you can see here which things tend to go together.</p>`;
+    return;
+  }
+  if (state.cause !== "any" && !factors.has(state.cause)) state.cause = DEFAULT_CORRELATION.cause;
+  state.results = state.results.filter(id => id === "any" || factors.has(id));
+  if (!state.results.length) state.results = [...DEFAULT_CORRELATION.results];
+  if (state.only && !factors.has(state.only)) state.only = "";
+
+  panel.innerHTML = `
+    <h4>View Correlations</h4>
+    <p class="compare-intro">Pick two things to see if they tend to go together.</p>
+    <div id="correlation-examples" class="correlation-buttons" role="group" aria-label="Examples to try"></div>
+    <div class="correlation-pick"><span>When this changes</span><select id="correlation-cause" aria-label="When this changes"></select></div>
+    <div class="correlation-pick"><span>What happens to this?</span><div id="correlation-results"></div></div>
+    <label class="correlation-pick"><span>Dates</span>
+      <select id="correlation-days">
+        <option value="all">All logged days</option>
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+        <option value="range">From / To dates at the top</option>
+      </select>
+    </label>
+    <details class="compare-numbers" id="correlation-options">
+      <summary>More options</summary>
+      <div class="compare-controls">
+        <label>When to look at the result
+          <select id="correlation-lag">
+            <option value="0">The same day</option>
+            <option value="1">The next day</option>
+            <option value="2">2 days later</option>
+            <option value="3">3 days later</option>
+            <option value="7">A week later</option>
+          </select>
+        </label>
+        <label id="correlation-split-label">How to split the days<select id="correlation-split"></select></label>
+        <label id="correlation-threshold-label">Compare days with at least<input type="number" id="correlation-threshold" min="0" step="any" inputmode="decimal" /></label>
+        <label>How to measure the result
+          <select id="correlation-measure">
+            <option value="average">Average per day</option>
+            <option value="share">How many days it happened</option>
+          </select>
+        </label>
+        <label>Show as
+          <select id="correlation-show">
+            <option value="bars">Two bars</option>
+            <option value="dots">A dot for each day</option>
+            <option value="time">Day by day</option>
+          </select>
+        </label>
+      </div>
+      <div class="correlation-pick"><span>Only use days with</span><select id="correlation-only" aria-label="Only use days with"></select></div>
+      <div class="correlation-buttons">
+        <button type="button" id="correlation-add">+ Add another result</button>
+        <button type="button" id="correlation-swap">⇅ Swap the two</button>
+      </div>
+    </details>
+    <p id="correlation-using" class="compare-note hidden"></p>
+    <div id="correlation-output" aria-live="polite"></div>
+  `;
+  const find = id => panel.querySelector(`#correlation-${id}`);
+
+  const fillFactors = (select, first, wanted = () => true) => {
+    select.append(new Option(first.text, first.value));
+    const groups = new Map();
+    const main = MAIN_FACTORS.map(id => factors.get(id)).filter(Boolean);
+    [...main, ...[...factors.values()].filter(factor => !main.includes(factor))].forEach(factor => {
+      if (!wanted(factor)) return;
+      const name = main.includes(factor) ? "Most used" : factor.group;
+      if (!groups.has(name)) {
+        const group = document.createElement("optgroup");
+        group.label = name;
+        groups.set(name, group);
+      }
+      groups.get(name).append(new Option(factor.label, factor.id));
+    });
+    select.append(...groups.values());
+  };
+  const searchStyle = "border-radius: 4px; font-size: 0.9rem; border-color: var(--border-strong);";
+
+  const causeSelect = find("cause");
+  fillFactors(causeSelect, { text: "Anything (find the strongest links)", value: "any" });
+  causeSelect.value = state.cause;
+  const causeSearch = makeSelectSearchable(causeSelect, "Search what to compare...", searchStyle);
+
+  const onlySelect = find("only");
+  fillFactors(onlySelect, { text: "Anything (use every day)", value: "" }, factor => !factor.amount && !factor.rating);
+  onlySelect.value = state.only;
+  makeSelectSearchable(onlySelect, "Search...", searchStyle);
+
+  const drawResults = () => {
+    const list = find("results");
+    list.replaceChildren(...state.results.map((id, i) => {
+      const row = document.createElement("div");
+      row.className = "correlation-result-row";
+      const select = document.createElement("select");
+      select.className = "correlation-result";
+      select.setAttribute("aria-label", "What happens to this?");
+      fillFactors(select, { text: "Any result (find the strongest links)", value: "any" });
+      select.value = id;
+      row.append(select);
+      makeSelectSearchable(select, "Search what to compare...", searchStyle);
+      select.addEventListener("change", () => {
+        state.results[i] = select.value;
+        // Looking for anything on both sides would only be a list of coincidences
+        if (select.value === "any" && state.cause === "any") setCause(DEFAULT_CORRELATION.cause);
+        update();
+      });
+      if (state.results.length > 1) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "X";
+        remove.setAttribute("aria-label", "Remove this result");
+        remove.addEventListener("click", () => {
+          state.results.splice(i, 1);
+          drawResults();
+          update();
+        });
+        row.append(remove);
+      }
+      return row;
+    }));
+    find("add").classList.toggle("hidden", state.results.length >= 4);
+    find("swap").classList.toggle("hidden", state.results.length > 1);
+  };
+  const setCause = id => {
+    state.cause = id;
+    causeSelect.value = id;
+    causeSearch.refresh();
+    state.split = "auto";
+    state.threshold = "";
+    drawSplit();
+  };
+
+  const splitSelect = find("split");
+  const thresholdInput = find("threshold");
+  const drawSplit = () => {
+    const cause = factors.get(state.cause);
+    find("split-label").classList.toggle("hidden", !cause);
+    if (cause) {
+      splitSelect.replaceChildren(...(cause.yesNo
+        ? [new Option("Days with it / without it", "auto"), new Option("After it first appeared / before", "since")]
+        : [new Option("Automatic", "auto"), new Option("My own number", "custom")]));
+      splitSelect.value = state.split;
+      if (!splitSelect.value) splitSelect.value = state.split = "auto";
+    }
+    find("threshold-label").classList.toggle("hidden", !cause || state.split !== "custom");
+    find("threshold-label").firstChild.textContent = `Compare days with at least this many ${cause?.noun || ""}`;
+    thresholdInput.value = state.threshold;
+  };
+
+  const examples = getCorrelationExamples(data).map(({ cause, result, text }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.addEventListener("click", () => {
+      state.results = [result];
+      setCause(cause);
+      drawResults();
+      update();
+    });
+    return { cause, result, button };
+  });
+  find("examples").append(...examples.map(example => example.button));
+  find("examples").classList.toggle("hidden", !examples.length);
+
+  // Options are tucked away, so say which ones are changing the answer
+  const drawUsing = () => {
+    const chosen = id => find(id).selectedOptions[0].text;
+    const using = [
+      state.lag !== DEFAULT_CORRELATION.lag && `results from ${chosen("lag").toLowerCase()}`,
+      factors.has(state.cause) && state.split === "since" && chosen("split"),
+      state.only && `only days with ${factors.get(state.only).label}`,
+      state.measure !== DEFAULT_CORRELATION.measure && chosen("measure")
+    ].filter(Boolean);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "Reset";
+    reset.addEventListener("click", () => {
+      const { lag, split, threshold, only, measure } = DEFAULT_CORRELATION;
+      Object.assign(state, { lag, split, threshold, only, measure });
+      renderCorrelations(records, startDate, endDate);
+    });
+    find("using").replaceChildren(`Using: ${using.join(" · ")} `, reset);
+    find("using").classList.toggle("hidden", !using.length);
+  };
+
+  const update = () => {
+    destroyCorrelationCharts(panel);
+    examples.forEach(({ cause, result, button }) =>
+      button.setAttribute("aria-pressed", String(state.results.length === 1 && state.cause === cause && state.results[0] === result)));
+    drawUsing();
+    const lastDay = days[days.length - 1];
+    let dates = days;
+    if (state.days === "range") dates = days.filter(date => (!startDate || date >= startDate) && (!endDate || date <= endDate));
+    else if (state.days !== "all") dates = days.filter(date => date > shiftDate(lastDay, -Number(state.days)));
+    const only = factors.get(state.only);
+    if (only) dates = dates.filter(date => only.values.get(date) > 0);
+
+    const output = find("output");
+    output.replaceChildren();
+    if (!dates.length && state.days === "range") {
+      addCorrelationText(output, `No logged days${startDate && endDate ? ` from ${formatAvgDate(startDate)} to ${formatAvgDate(endDate)}` : " in those dates"}.`, "compare-summary");
+      addCorrelationText(output, "Change From / To at the top, or pick other Dates.");
+      return;
+    }
+    state.results.forEach(resultId => {
+      const section = document.createElement("section");
+      output.append(section);
+      if (state.cause === "any" || resultId === "any") {
+        showStrongestLinks(section, resultId, data, { ...state, dates, split: "auto" }, (cause, result) => {
+          state.results[state.results.indexOf(resultId)] = result;
+          setCause(cause);
+          drawResults();
+          update();
+          panel.scrollIntoView({ block: "start" });
+        });
+      } else {
+        showCorrelation(section, factors.get(state.cause), factors.get(resultId), data, { ...state, dates, titled: state.results.length > 1 });
+      }
+    });
+    const note = document.createElement("p");
+    note.className = "compare-note";
+    note.textContent = CORRELATION_NOTE;
+    output.append(note);
+  };
+
+  causeSelect.addEventListener("change", () => {
+    if (causeSelect.value === "any" && state.results.includes("any")) {
+      state.results = [...DEFAULT_CORRELATION.results];
+      drawResults();
+    }
+    setCause(causeSelect.value);
+    update();
+  });
+  onlySelect.addEventListener("change", () => { state.only = onlySelect.value; update(); });
+  splitSelect.addEventListener("change", () => { state.split = splitSelect.value; drawSplit(); update(); });
+  thresholdInput.addEventListener("input", () => { state.threshold = thresholdInput.value; update(); });
+  ["lag", "days", "measure", "show"].forEach(name => {
+    find(name).value = state[name];
+    find(name).addEventListener("change", e => { state[name] = e.target.value; update(); });
+  });
+  find("options").open = state.optionsOpen;
+  find("options").addEventListener("toggle", e => { state.optionsOpen = e.target.open; });
+  find("add").addEventListener("click", () => {
+    const unused = ["bm", "pain", "behavior", "sleep"].find(id => factors.has(id) && !state.results.includes(id) && id !== state.cause) || "bm";
+    state.results.push(unused);
+    drawResults();
+    update();
+  });
+  find("swap").addEventListener("click", () => {
+    const [cause, result] = [state.results[0], state.cause];
+    state.results = [result];
+    setCause(cause);
+    drawResults();
+    update();
+  });
+
+  drawResults();
+  drawSplit();
+  update();
+}
+
+function clearCorrelations() {
+  const panel = document.getElementById("correlations");
+  if (!panel) return;
+  destroyCorrelationCharts(panel);
+  panel.replaceChildren();
+  panel.classList.add("hidden");
+}
+
+function destroyCorrelationCharts(panel) {
+  panel.querySelectorAll("canvas").forEach(canvas => Chart.getChart(canvas)?.destroy());
+}
+
+function addCorrelationText(section, text, className = "compare-note") {
+  const p = document.createElement("p");
+  p.className = className;
+  p.textContent = text;
+  section.append(p);
+}
+
+function addCorrelationTitle(section, text) {
+  const title = document.createElement("h5");
+  title.className = "compare-title";
+  title.textContent = text;
+  section.append(title);
+}
+
+function showCorrelation(section, cause, result, data, options) {
+  // The two menus already say this when there is only one result
+  if (options.titled) addCorrelationTitle(section, `${cause.label} → ${result.label}`);
+  if (cause === result) {
+    addCorrelationText(section, "Pick two different things to compare.", "compare-summary");
+    return;
+  }
+
+  const analysis = analyzeCorrelation(cause, result, data, options);
+  const { split, low, high, share, pairs, status } = analysis;
+  const addDates = () => addCorrelationText(section, `Dates: ${formatDateSpan(pairs[0].date, pairs[pairs.length - 1].resultDate)}`, "correlation-dates");
+  const count = (n, text) => `${n} ${n === 1 ? text.replace(/^days/, "day") : text}`;
+  if (!pairs.length) {
+    addCorrelationText(section, "There are no days with both of these recorded.", "compare-summary");
+    return;
+  }
+  if (status === "same") {
+    addCorrelationText(section, `Nothing to compare: "${cause.label}" had the same value on all ${pairs.length} days.`, "compare-summary");
+    addDates();
+    return;
+  }
+
+  // The kinds that make up the result, such as hard, normal and loose bowel movements.
+  // Checking several makes a lucky match more likely, so each has to be clearer than usual.
+  const parts = cause.family === result.family ? [] : getCorrelationParts(result, data.factors)
+    .map(part => analyzeCorrelation(cause, part, data, options)).filter(part => part.pairs.length === pairs.length && part.split);
+  const linkedParts = parts.filter(part => part.status === "link" && part.certainty >= 3);
+  const links = [...(status === "link" ? [analysis] : []), ...linkedParts].sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
+
+  // The main point in one sentence, then how sure it is
+  const ys = pairs.map(pair => pair.y);
+  if (links.length) {
+    addCorrelationText(section, `${describeCorrelation(links[0])}.`, "compare-summary");
+    if (links.length > 1) addCorrelationText(section, `Also ${links.slice(1, 4).map(describeChange).join(", ")}.`, "correlation-also");
+    addCorrelationText(section, `${describeStrength(links[0].score)} · ${pairs.length} days compared`, "correlation-strength");
+  } else if (status === "early") {
+    const [fewer, text] = low.length < high.length ? [low.length, split.low] : [high.length, split.high];
+    addCorrelationText(section, `Too early to tell: ${fewer ? "only " : ""}${count(fewer || "no", text)}.`, "compare-summary");
+    addCorrelationText(section, `It needs at least ${MIN_CORRELATION_DAYS} days on each side.`);
+  } else if (Math.max(...ys) === Math.min(...ys) && parts.every(part => part.pairs.every(pair => pair.y === part.pairs[0].y))) {
+    addCorrelationText(section, `Nothing to compare: "${result.label}" ${Math.max(...ys) ? "had the same value every day" : "wasn't recorded on any of these days"}.`, "compare-summary");
+    addDates();
+    return;
+  } else if (status === "once") {
+    if (analysis.regular) {
+      addCorrelationText(section, "Too early to tell: both follow a steady every-other-day pattern.", "compare-summary");
+      addCorrelationText(section, "Two steady patterns can line up by chance.");
+    } else {
+      addCorrelationText(section, "Too early to tell: these only changed together once or twice.", "compare-summary");
+      addCorrelationText(section, "Two long streaks can line up by chance. For a single start or stop, \"What changed?\" in the New Foods, Enzymes and Medicines views fits better.");
+    }
+  } else {
+    addCorrelationText(section, `No clear link between ${cause.name} and ${result.name}.`, "compare-summary");
+    addCorrelationText(section, `Any difference below could easily be chance · ${pairs.length} days compared`, "correlation-strength");
+  }
+  addDates();
+  if (cause.family === result.family) {
+    addCorrelationText(section, "These two partly measure the same thing, so a link between them is expected.", "compare-caution");
+  }
+
+  const sides = [
+    { side: split.sides[0], color: "before", text: count(low.length, split.low) },
+    { side: split.sides[1], color: "after", text: count(high.length, split.high) }
+  ];
+  section.append(createCompareKey(sides));
+
+  // Bowel movements always show each type; the rest only when a kind stands out
+  const shownParts = result.id === "bm" ? parts : linkedParts;
+  const highestOf = list => Math.max(...list.flatMap(item => [item.lowAverage || 0, item.highAverage || 0]));
+  const toRow = part => ({ label: part.result.label, before: part.lowAverage, after: part.highAverage });
+  const highest = highestOf([analysis, ...shownParts]);
+  const places = highest < 1 ? 100 : 10;
+  const format = value => share ? `${Math.round(value * 100)}%` : String(Math.round(value * places) / places);
+  const later = analysis.lag === 0 ? "" : analysis.lag === 1 ? ", the next day" : `, ${analysis.lag} days later`;
+  const measured = share
+    ? `How many of these days had ${result.withText ? result.withText.replace(/^days (with )?/, "") : result.name}${later}`
+    : result.rating ? `Average bowel movement type (1 hard to 7 loose)${later}` : `Average ${result.noun} per day${later}`;
+  if (options.show === "bars") {
+    section.append(createCompareGraph([{ label: measured, before: analysis.lowAverage, after: analysis.highAverage }, ...shownParts.map(toRow)],
+      share ? 1 : result.rating ? 7 : highest, format, sides));
+  } else {
+    drawCorrelationChart(section, analysis, options.show);
+  }
+
+  const happened = list => list.length ? `${list.filter(pair => pair.y > 0).length} of ${list.length}` : "–";
+  const averages = [analysis.lowAverage, analysis.highAverage].map(value => value === null ? "–" : share ? format(value) : String(Math.round(value * 100) / 100));
+  const rows = [
+    [share ? "Share of days" : "Average", ...averages],
+    ...(result.amount || result.rating ? [] : [["Days it happened", happened(low), happened(high)]]),
+    ["Days compared", low.length, high.length]
+  ];
+  const details = document.createElement("details");
+  details.className = "compare-numbers";
+  details.innerHTML = `<summary>More details</summary>
+    <table class="compare-table">
+      <thead><tr><td></td>${split.sides.map(side => `<th scope="col">${side}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([label, a, b]) => `<tr><th scope="row">${label}</th><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody>
+    </table>`;
+  if (parts.length && !(options.show === "bars" && shownParts.length === parts.length)) {
+    addCorrelationText(details, share ? "How many of these days had each kind:" : "Average per day of each kind:");
+    details.append(createCompareGraph(parts.map(toRow), share ? 1 : highestOf(parts), format, sides));
+  }
+  if (status !== "early") addCorrelationText(details, `Link score: ${Math.round(analysis.score * 100) / 100}. It runs from −1 (always opposite) through 0 (no link) to 1 (always together).`);
+  addCorrelationText(details, "Only days with a log are used. If something wasn't filled in on a logged day, it counts as none, except sleep, walking, mood, day summary and bowel movement details, where the day is skipped.");
+  section.append(details);
+
+  const dates = document.createElement("details");
+  dates.className = "compare-numbers";
+  const summary = document.createElement("summary");
+  summary.textContent = "See the dates";
+  dates.append(summary);
+  if (analysis.lag) addCorrelationText(dates, `These are the days for ${cause.label}. The result is from ${analysis.lag === 1 ? "the next day" : `${analysis.lag} days later`}.`);
+  const list = createCompareKey([low, high].map((side, i) => ({ ...sides[i], text: listDates(side.map(pair => pair.date)) })));
+  dates.append(list);
+  section.append(dates);
+}
+
+const formatDateSpan = (start, end) => start === end ? formatAvgDate(start) : `${formatAvgDate(start)} – ${formatAvgDate(end)}`;
+
+// "Sep 1–Sep 3, Sep 7 (2026)", with days in a row joined together and each year named once
+function listDates(dates) {
+  const short = date => new Date(date + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const years = new Map();
+  dates.forEach(date => {
+    const year = date.slice(0, 4);
+    if (!years.has(year)) years.set(year, []);
+    const runs = years.get(year);
+    const last = runs[runs.length - 1];
+    if (last && shiftDate(last[1], 1) === date) last[1] = date;
+    else runs.push([date, date]);
+  });
+  return [...years].map(([year, runs]) =>
+    `${runs.map(([start, end]) => start === end ? short(start) : `${short(start)} – ${short(end)}`).join(", ")} (${year})`).join("; ") || "none";
+}
+
+function getCorrelationParts(result, factors) {
+  if (result.id === "bm") return ["bm:hard", "bm:normal", "bm:loose"].map(id => factors.get(id)).filter(Boolean);
+  if (result.id !== "pain" && result.id !== "behavior") return [];
+  const total = factor => [...factor.values.values()].reduce((sum, n) => sum + n, 0);
+  const kinds = [...factors.values()].filter(factor => factor.id.startsWith(`${result.id}:`) && total(factor))
+    .sort((a, b) => result.id === "pain" ? 0 : total(b) - total(a)).slice(0, 6);
+  return kinds.length > 1 ? kinds : []; // a single kind would only repeat the total
+}
+
+// Ready-made comparisons to tap. Only ones with enough days for an answer are offered.
+function getCorrelationExamples(data) {
+  const { days, factors } = data;
+  const options = { ...DEFAULT_CORRELATION, dates: days };
+  const works = (cause, result) => !["early", "same", "once"].includes(analyzeCorrelation(cause, factors.get(result), data, options).status);
+  const firstDay = factor => [...factor.values].find(([, value]) => value > 0)?.[0] || "";
+  // The newest food or enzyme that has been had on enough days
+  const newest = (mode, result) => [...factors.values()].filter(factor => factor.id.startsWith(`${mode}:item:`) && firstDay(factor) > days[0])
+    .sort((a, b) => firstDay(b).localeCompare(firstDay(a))).find(factor => works(factor, result));
+  const dosage = [...factors.values()].filter(factor => factor.id.startsWith("dose:")).find(factor => works(factor, "pain"));
+
+  const examples = [
+    [factors.get("pain"), "behavior"], [factors.get("soup"), "bm"],
+    [newest("food", "pain"), "pain"], [newest("enzyme", "bm"), "bm"], [dosage, "pain"]
+  ].filter(([cause, result]) => cause && works(cause, result))
+    .map(([cause, result]) => ({ cause: cause.id, result, text: `${capitalize(cause.name)} → ${factors.get(result).label}` }));
+  if (examples.length) examples.push({ cause: "any", result: "pain", text: "What goes with pain?" });
+  return examples;
+}
+
+// Lists the clearest links for one side when the other side is "anything"
+function showStrongestLinks(section, resultId, data, options, open) {
+  const { factors } = data;
+  const fromResult = resultId !== "any";
+  const chosen = factors.get(fromResult ? resultId : options.cause);
+  addCorrelationTitle(section, fromResult ? `What goes together with: ${chosen.label}` : `What changes with: ${chosen.label}`);
+
+  const others = [...factors.values()].filter(factor => factor.family !== chosen.family && (fromResult || RESULT_FAMILIES.includes(factor.family)));
+  const analyses = others.map(other => fromResult ? analyzeCorrelation(other, chosen, data, options) : analyzeCorrelation(chosen, other, data, options));
+  const checked = analyses.filter(analysis => analysis.status === "link" || analysis.status === "none");
+  // With this many checks some would pass by chance, so each has to be clearer than usual
+  const links = checked.filter(analysis => analysis.status === "link" && analysis.certainty >= 3)
+    .sort((a, b) => Math.abs(b.score) - Math.abs(a.score)).slice(0, 10);
+
+  addCorrelationText(section, links.length ? `${links.length === 1 ? "1 link stands" : `${links.length} links stand`} out. Tap one to see it.`
+    : checked.length ? "Nothing stands out so far." : "Too early to tell: there aren't enough logged days yet.", "compare-summary");
+  if (options.dates.length) addCorrelationText(section, `Dates: ${formatDateSpan(options.dates[0], options.dates[options.dates.length - 1])}`, "correlation-dates");
+  links.forEach(analysis => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "correlation-link";
+    const strength = document.createElement("span");
+    strength.textContent = describeStrength(analysis.score);
+    button.append(describeCorrelation(analysis), strength);
+    button.addEventListener("click", () => open(analysis.cause.id, analysis.result.id));
+    section.append(button);
+  });
+  if (checked.length) {
+    const skipped = analyses.length - checked.length;
+    addCorrelationText(section, `Checked ${checked.length} thing${checked.length === 1 ? "" : "s"}.${skipped ? ` ${skipped} more didn't have enough days to compare.` : ""} When this many are checked, a few can match by chance, so treat these as ideas to look into.`);
+  }
+}
+
+function drawCorrelationChart(section, analysis, show) {
+  const { cause, result, pairs, split, share } = analysis;
+  const css = getComputedStyle(document.documentElement);
+  const color = isHigh => css.getPropertyValue(isHigh ? "--after" : "--before").trim();
+  const resultLabel = share ? `${result.label}: yes or no` : result.label;
+  const addCanvas = (height, label) => {
+    const box = document.createElement("div");
+    box.className = "correlation-chart";
+    box.style.height = height;
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", label);
+    box.append(canvas);
+    section.append(box);
+    return canvas;
+  };
+  const yesNoTicks = { stepSize: 1, callback: value => value === 0 ? "No" : value === 1 ? "Yes" : "" };
+  const yesNoAxis = yesNo => yesNo ? { min: 0, max: 1, ticks: yesNoTicks } : { beginAtZero: true, ticks: { precision: 0 } };
+  const axis = (text, yesNo, extra = {}) => ({ ...yesNoAxis(yesNo), title: { display: true, text, font: { weight: "bold" } }, ...extra });
+
+  if (show === "dots") {
+    // Days with the same two values share one dot, which grows with the number of days
+    const spots = new Map();
+    pairs.forEach(({ x, y, isHigh }) => {
+      const id = `${x}|${y}|${isHigh}`;
+      if (!spots.has(id)) spots.set(id, { x, y, isHigh, days: 0 });
+      spots.get(id).days++;
+    });
+    const points = [...spots.values()];
+    addCorrelationText(section, "Each dot is a day. Bigger dots are several days with the same numbers.");
+    const padded = yesNo => yesNo ? { min: -0.3, max: 1.3, afterBuildTicks: scale => { scale.ticks = [{ value: 0 }, { value: 1 }]; } } : { grace: "8%" };
+    new Chart(addCanvas("16rem", `${cause.label} and ${resultLabel} for each day`), {
+      type: "bubble",
+      data: { datasets: [false, true].map(isHigh => ({
+        label: split.sides[Number(isHigh)],
+        data: points.filter(point => point.isHigh === isHigh).map(point => ({ ...point, r: Math.min(16, 3 + 2 * Math.sqrt(point.days)) })),
+        backgroundColor: `${color(isHigh)}b3`, borderColor: color(isHigh)
+      })) },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ({ raw }) => `${raw.days} day${raw.days === 1 ? "" : "s"}` } } },
+        scales: { x: axis(cause.label, cause.yesNo, padded(cause.yesNo)), y: axis(resultLabel, share, padded(share)) }
+      }
+    });
+    return;
+  }
+
+  // Two charts, one above the other, because the two things are rarely on the same scale
+  // The same width for both scales keeps the days lined up
+  const sameWidth = scale => { scale.width = Math.max(scale.width, Chart.defaults.font.size * 3); };
+  const shortDate = date => new Date(date + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  [[cause.label, "x", cause.yesNo, "date"], [resultLabel, "y", share, "resultDate"]].forEach(([label, key, yesNo, date]) => {
+    addCorrelationText(section, label, "compare-group-label");
+    new Chart(addCanvas("9rem", `${label}, day by day`), {
+      type: "bar",
+      data: { labels: pairs.map(pair => shortDate(pair[date])), datasets: [{ data: pairs.map(pair => pair[key]), backgroundColor: pairs.map(pair => color(pair.isHigh)), maxBarThickness: 24 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } }, y: { ...yesNoAxis(yesNo), afterFit: sameWidth } }
+      }
+    });
+  });
 }
 
 export async function renderFirstFoodCalendar(startDate, endDate, records, mode = "food") {
