@@ -411,6 +411,8 @@ body.reordering .reorder-row {
 #intro-compare h4, #medicine-matches h4 { margin: 0 0 10px 0; color: var(--heading); }
 .compare-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .compare-controls label { margin: 0; font-weight: bold; display: flex; flex-direction: column; justify-content: flex-end; }
+#compare-change-label { grid-column: 1 / -1; }
+.compare-controls label.hidden { display: none; }
 .compare-controls select { margin: 4px 0 0 0; padding: 6px 8px; font-size: 0.85rem; }
 .compare-note { margin: 0 0 6px 0; font-size: 0.8rem; color: var(--text-4); overflow-wrap: anywhere; }
 /* Before/after colors, checked for color blindness and contrast on each theme */
@@ -420,7 +422,15 @@ body.reordering .reorder-row {
 .compare-title span { display: block; font-size: 0.85rem; font-weight: normal; color: var(--text-3); overflow-wrap: anywhere; }
 .compare-graph { margin-bottom: 10px; }
 .compare-group { margin-bottom: 12px; font-size: 0.85rem; }
-.compare-group-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; margin-bottom: 4px; font-weight: bold; }
+.compare-group-label { margin-bottom: 4px; font-weight: bold; }
+.compare-intro { margin: 0 0 10px 0; font-size: 0.9rem; color: var(--text-3); }
+.compare-summary { margin: 10px 0; font-size: 1.05rem; font-weight: bold; color: var(--text); overflow-wrap: anywhere; }
+.compare-caution { margin: 0 0 8px 0; padding: 6px 10px; border-left: 3px solid var(--border-strong); background: var(--surface-2); font-size: 0.85rem; color: var(--text); }
+.compare-key { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; margin-bottom: 10px; font-size: 0.85rem; color: var(--text); overflow-wrap: anywhere; }
+.compare-swatch { width: 0.9rem; height: 0.9rem; margin-top: 0.15rem; border-radius: 3px; }
+.compare-swatch.before { background: var(--before); }
+.compare-swatch.after { background: var(--after); }
+.compare-dates { color: var(--text-4); }
 .compare-line { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); align-items: center; margin-bottom: 2px; color: var(--text-3); }
 .compare-track { display: flex; align-items: center; gap: 6px; border-left: 1px solid var(--border-strong); }
 /* 3.5rem is kept free for the number after the longest bar */
