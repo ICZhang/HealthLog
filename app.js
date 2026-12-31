@@ -603,7 +603,8 @@ function forgetTimeMarks() {
 }
 
 // Empty time fields of entries that are really there. Rows that were never used don't count,
-// such as the starting formula and Cromolyn rows.
+// such as the starting formula and Cromolyn rows. Morning, Evening and Bedtime meds are left out:
+// their ✓ marks often just come from the usual list, before the medicine was taken.
 function getMissingTimeInputs() {
   const isUsed = row => {
     if (row.classList.contains("water-row")) return row.dataset.counts;
@@ -615,13 +616,8 @@ function getMissingTimeInputs() {
     return [...row.querySelectorAll('input:not([type="time"]), select')]
       .some(el => el.type === "radio" || el.type === "checkbox" ? el.checked : el.value.trim());
   };
-  const inputs = [...logForm.querySelectorAll(".dynamic-row")].filter(isUsed).map(row => row.querySelector('input[type="time"]'));
-  ["morning-med", "evening-med", "bedtime-med"].forEach(section => {
-    const taken = [...logForm.querySelectorAll(`.${section}-row`)].some(row =>
-      row.querySelector(".med-name").value.trim() && row.querySelector(".med-toggle").dataset.state === "checked");
-    if (taken) inputs.push(document.getElementById(`${section}s-time`));
-  });
-  return inputs.filter(input => input && !input.value);
+  return [...logForm.querySelectorAll(".dynamic-row")].filter(isUsed)
+    .map(row => row.querySelector('input[type="time"]')).filter(input => input && !input.value);
 }
 
 // Called after opening a saved log, so updating it never puts today's time on its old entries
