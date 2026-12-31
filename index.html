@@ -64,7 +64,7 @@
           <button type="button" id="cancel-order-btn" style="background-color: var(--neutral);">Cancel</button>
         </div>
       </div>
-      <h4 style="font-weight: normal;">When you add or edit an entry below, its empty time fills in with the current time. You can still change it.</h4>
+      <h4 style="font-weight: normal;">Entry times stay blank unless you enter them or turn on auto-fill in Settings. The starting Cromolyn and formula rows only count once you add a time or change them.</h4>
       <!-- Date & Time Header -->
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
@@ -825,6 +825,30 @@
             <button type="button" class="setting-option" data-setting="buttonColor" data-value="orange"><span class="theme-swatch" style="background: #b85500; border-color: transparent;"></span>Orange</button>
             <button type="button" class="setting-option" data-setting="buttonColor" data-value="slate"><span class="theme-swatch" style="background: #4f626d; border-color: transparent;"></span>Slate</button>
           </div>
+        </fieldset>
+
+        <fieldset class="settings-group">
+          <legend>Auto-fill time</legend>
+          <p class="settings-help">Pick the sections where an empty time should fill in with the current time when you add or edit something.</p>
+          <div class="settings-options" id="auto-time-options">
+            <button type="button" class="setting-option" data-auto-time="all">All sections</button>
+            <button type="button" class="setting-option" data-auto-time="bm">Bowel movements</button>
+            <button type="button" class="setting-option" data-auto-time="water">Warm water</button>
+            <button type="button" class="setting-option" data-auto-time="cromolyn">Cromolyn &amp; other meds</button>
+            <button type="button" class="setting-option" data-auto-time="morning-med">Morning meds</button>
+            <button type="button" class="setting-option" data-auto-time="evening-med">Evening meds</button>
+            <button type="button" class="setting-option" data-auto-time="bedtime-med">Bedtime meds</button>
+            <button type="button" class="setting-option" data-auto-time="herbal">Herbal meds</button>
+            <button type="button" class="setting-option" data-auto-time="enteragram">Enteragram</button>
+            <button type="button" class="setting-option" data-auto-time="formula">Formula</button>
+            <button type="button" class="setting-option" data-auto-time="soup">Soups</button>
+            <button type="button" class="setting-option" data-auto-time="pain">Pain level</button>
+            <button type="button" class="setting-option" data-auto-time="mood">Mood</button>
+            <button type="button" class="setting-option" data-auto-time="behavior">Behavior</button>
+          </div>
+          <p class="settings-help settings-help-after">You can also fill in any you missed at the end:</p>
+          <button type="button" class="setting-option" id="fill-times-on-save">Fill missing times when I save the log</button>
+          <p class="settings-help settings-help-after">Only fills entries you used. Entries saved earlier without a time stay as they are.</p>
         </fieldset>
 
         <div class="settings-group">

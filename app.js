@@ -35,7 +35,9 @@ let editingSoupIndex = null;
 const TEXT_SIZE_SCALE = { small: 0.875, medium: 1, large: 1.2 };
 const THEMES = ["light", "ocean", "green", "dark"];
 const BUTTON_COLORS = ["theme", "blue", "teal", "green", "purple", "pink", "orange", "slate"];
-const DEFAULT_SETTINGS = { textSize: "medium", theme: "light", buttonColor: "theme", sectionOrder: [] };
+// Parts of the log whose times can fill in by themselves
+const AUTO_TIME_SECTIONS = ["bm", "water", "cromolyn", "morning-med", "evening-med", "bedtime-med", "herbal", "enteragram", "formula", "soup", "pain", "mood", "behavior"];
+const DEFAULT_SETTINGS = { textSize: "medium", theme: "light", buttonColor: "theme", sectionOrder: [], autoTimeSections: [], fillTimesOnSave: false };
 const SETTINGS_CACHE_KEY = "healthlog-display-settings";
 let appSettings = { ...DEFAULT_SETTINGS };
 const DEFAULT_SECTION_ORDER = getSectionOrder();
@@ -513,47 +515,64 @@ function addFormulaRow(data = {}) {
       <button type="button" class="remove-row-btn" style="background: #e74c3c; color: white; border: none; border-radius: 4px; width: 1.75rem; height: 1.75rem; font-size: 0.8rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">X</button>
     `;
   
+    row.querySelector(".formula-amount").addEventListener("input", () => { row.dataset.counts = "1"; });
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
     formulaContainer.appendChild(row);
 }
 
 // Event Listeners for Adding Rows
-addBmBtn?.addEventListener("click", () => addBmRow({ time: currentTimeValue() }));
-addFormulaBtn?.addEventListener("click", () => addFormulaRow({ time: currentTimeValue() }));
 addActivityBtn?.addEventListener("click", () => addTextRow(activitiesContainer, "activity-row", "Activity Details"));
-addWaterBtn?.addEventListener("click", () => addWaterRow({ time: currentTimeValue() }));
-addHerbalBtn?.addEventListener("click", () => addHerbalRow({ time: currentTimeValue() }));
-addEnteragramBtn?.addEventListener("click", () => addEnteragramRow({ time: currentTimeValue() }));
-addPainBtn?.addEventListener("click", () => addPainRow({ time: currentTimeValue() }));
-addMoodBtn?.addEventListener("click", () => addMoodRow({ time: currentTimeValue() }));
-addBehaviorBtn?.addEventListener("click", () => addBehaviorRow({ time: currentTimeValue() }));
-addCromolynBtn?.addEventListener("click", () => addCromolynRow({ time: currentTimeValue() }));
+[
+  ["bm", addBmBtn, addBmRow, bmContainer],
+  ["water", addWaterBtn, addWaterRow, waterContainer],
+  ["cromolyn", addCromolynBtn, addCromolynRow, cromolynContainer],
+  ["herbal", addHerbalBtn, addHerbalRow, herbalContainer],
+  ["enteragram", addEnteragramBtn, addEnteragramRow, enteragramContainer],
+  ["formula", addFormulaBtn, addFormulaRow, formulaContainer],
+  ["pain", addPainBtn, addPainRow, painContainer],
+  ["mood", addMoodBtn, addMoodRow, moodContainer],
+  ["behavior", addBehaviorBtn, addBehaviorRow, behaviorContainer]
+].forEach(([section, button, addRow, container]) => {
+  button?.addEventListener("click", () => {
+    addRow(autoFillsTime(section) ? { time: currentTimeValue() } : {});
+    // Added on purpose, so a cup or formula counts even if its time is left blank
+    container.lastElementChild.dataset.counts = "1";
+  });
+});
 
-// --- AUTO-FILL CURRENT TIME ---
+// --- AUTO-FILL CURRENT TIME (off unless turned on in Settings) ---
 function currentTimeValue() {
   return new Date().toTimeString().slice(0, 5);
 }
 
+function autoFillsTime(section) {
+  return appSettings.autoTimeSections.includes(section);
+}
+
+// Which part of the log an element is in, named like AUTO_TIME_SECTIONS
+function getTimeSection(el) {
+  if (el === soupNameInput || el === soupTimeInput || el.classList.contains("soup-consumed-time")) return "soup";
+  if (el.id.endsWith("-meds-time")) return el.id.replace("s-time", "");
+  const medRow = el.closest(".dynamic-med-row");
+  if (medRow) return medRow.dataset.section;
+  const row = el.closest(".dynamic-row");
+  return AUTO_TIME_SECTIONS.find(section => row?.classList.contains(`${section}-row`)) || null;
+}
+
 // The time field that belongs to the entry containing this element, if it has one
 function getEntryTimeInput(el) {
-  if (el.id === "soup-name-input") return soupTimeInput;
-
+  if (el === soupNameInput) return soupTimeInput;
   const medRow = el.closest(".dynamic-med-row");
   if (medRow) return document.getElementById(`${medRow.dataset.section}s-time`);
-
   return el.closest(".dynamic-row")?.querySelector('input[type="time"]') || null;
 }
 
 // Only fills an empty time. A recorded time is never replaced, and a time the user
 // deliberately cleared stays empty.
 function fillEntryTime(input) {
-  if (!input || input.value || input.dataset.clearedByUser) return;
+  if (!input || input.value || input.dataset.clearedByUser || !autoFillsTime(getTimeSection(input))) return;
   input.value = currentTimeValue();
   input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
-function forgetClearedTimes() {
-  logForm.querySelectorAll('input[type="time"]').forEach(input => delete input.dataset.clearedByUser);
 }
 
 function handleEntryEdit(e) {
@@ -572,9 +591,57 @@ logForm.addEventListener("click", (e) => {
   if (e.target.type === "time") fillEntryTime(e.target);
 });
 
+// Soups whose empty time should stay empty: already saved that way, or cleared by the user
+let untimedSoups = new WeakSet();
+
+function forgetTimeMarks() {
+  untimedSoups = new WeakSet();
+  logForm.querySelectorAll('input[type="time"]').forEach(input => {
+    delete input.dataset.clearedByUser;
+    delete input.dataset.savedBlank;
+  });
+}
+
+// Empty time fields of entries that are really there. Rows that were never used don't count,
+// such as the starting formula and Cromolyn rows.
+function getMissingTimeInputs() {
+  const isUsed = row => {
+    if (row.classList.contains("water-row")) return row.dataset.counts;
+    if (row.classList.contains("formula-row")) return row.dataset.counts && row.querySelector(".formula-amount").value;
+    if (row.classList.contains("cromolyn-row")) {
+      const name = row.querySelector(".cromolyn-name").value.trim().toLowerCase();
+      return name && (name !== "cromolyn" || row.dataset.counts);
+    }
+    return [...row.querySelectorAll('input:not([type="time"]), select')]
+      .some(el => el.type === "radio" || el.type === "checkbox" ? el.checked : el.value.trim());
+  };
+  const inputs = [...logForm.querySelectorAll(".dynamic-row")].filter(isUsed).map(row => row.querySelector('input[type="time"]'));
+  ["morning-med", "evening-med", "bedtime-med"].forEach(section => {
+    const taken = [...logForm.querySelectorAll(`.${section}-row`)].some(row =>
+      row.querySelector(".med-name").value.trim() && row.querySelector(".med-toggle").dataset.state === "checked");
+    if (taken) inputs.push(document.getElementById(`${section}s-time`));
+  });
+  return inputs.filter(input => input && !input.value);
+}
+
+// Called after opening a saved log, so updating it never puts today's time on its old entries
+function markSavedBlankTimes() {
+  getMissingTimeInputs().forEach(input => { input.dataset.savedBlank = "1"; });
+  loggedSoups.forEach(soup => { if (!soup.time) untimedSoups.add(soup); });
+}
+
+function fillMissingTimes() {
+  if (!appSettings.fillTimesOnSave) return;
+  const now = currentTimeValue();
+  getMissingTimeInputs().forEach(input => {
+    if (!input.dataset.savedBlank && !input.dataset.clearedByUser) input.value = now;
+  });
+  loggedSoups.forEach(soup => { if (!soup.time && !untimedSoups.has(soup)) soup.time = now; });
+}
+
 async function resetForm() {
   logForm.reset();
-  forgetClearedTimes();
+  forgetTimeMarks();
   editingDocIdInput.value = "";
   saveLogBtn.textContent = "Save Care Log";
   cancelEditBtn.classList.add("hidden");
@@ -733,16 +800,16 @@ function getFormData() {
   const waterData = [];
   document.querySelectorAll(".water-row").forEach(row => {
     const time = row.querySelector(".water-time").value;
-    if (time) waterData.push({ time });
+    if (time || row.dataset.counts) waterData.push({ time });
   });
 
   const formulaEntries = [];
   document.querySelectorAll(".formula-row").forEach(row => {
     const amountInput = row.querySelector(".formula-amount");
     const timeInput = row.querySelector(".formula-time");
-    // Without a time, a row is just the untouched default and wasn't taken. Rows that were
-    // already saved that way in an older log are kept, so editing never removes them.
-    if (timeInput?.value || (row.dataset.saved && amountInput?.value)) {
+    // Without a time, a row that was never touched is just the default and wasn't taken. Rows that
+    // were added, had their scoops changed, or were already saved are kept.
+    if (timeInput?.value || (row.dataset.counts && amountInput?.value)) {
       formulaEntries.push({
         amount: amountInput ? Number(amountInput.value) : 12,
         time: timeInput ? timeInput.value : ""
@@ -889,19 +956,8 @@ logForm.addEventListener("submit", async (e) => {
     const isEditing = Boolean(editingDocIdInput.value);
     saveLogBtn.textContent = isEditing ? "Updating..." : "Saving...";
 
-    /*
-    // Auto-fill time logic (if active)
-    const now = new Date();
-    const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const timeInputs = logForm.querySelectorAll('input[type="time"]');
-    timeInputs.forEach(input => {
-      if (!input.value) {
-        input.value = currentTime;
-      }
-    });
-    */
-
     // 3. Collect data and perform write
+    fillMissingTimes();
     const logData = getFormData();
     const editingId = editingDocIdInput.value;
 
@@ -930,7 +986,7 @@ logForm.addEventListener("submit", async (e) => {
 // Populate Form for Editing
 function populateFormForEdit(id, data) {
   medLoadNumber++; // drop default meds that are still loading
-  forgetClearedTimes();
+  forgetTimeMarks();
   editingDocIdInput.value = id;
   saveLogBtn.textContent = "Update Care Log";
   cancelEditBtn.classList.remove("hidden");
@@ -947,7 +1003,10 @@ function populateFormForEdit(id, data) {
 
   waterContainer.innerHTML = "";
   if (Array.isArray(data.warmWater) && data.warmWater.length > 0) {
-    data.warmWater.forEach(w => addWaterRow(typeof w === "string" ? { time: w } : w));
+    data.warmWater.forEach(w => {
+      addWaterRow(typeof w === "string" ? { time: w } : w);
+      waterContainer.lastElementChild.dataset.counts = "1";
+    });
   } else {
     addWaterRow();
   }
@@ -981,7 +1040,7 @@ function populateFormForEdit(id, data) {
       } else {
         addFormulaRow({ amount: f, time: "" });
       }
-      formulaContainer.lastElementChild.dataset.saved = "1";
+      formulaContainer.lastElementChild.dataset.counts = "1";
     });
   } else {
     addFormulaRow({ amount: "" }); // blank, so the default scoops aren't added to an old log
@@ -1174,6 +1233,7 @@ function populateFormForEdit(id, data) {
   document.getElementById("day-summary-select").value = data.daySummary || "";
   if (dayNotesEl) dayNotesEl.value = data.notes || "";
   if (specialInstructionsEl) specialInstructionsEl.value = data.specialInstructions || "";
+  markSavedBlankTimes();
 
   tabNewBtn.click();
 }
@@ -1297,6 +1357,7 @@ function addCromolynRow(data = {}) {
     `;
   
     row.querySelector(".remove-row-btn").addEventListener("click", () => row.remove());
+    row.querySelector(".cromolyn-name").addEventListener("input", () => { row.dataset.counts = "1"; });
     cromolynContainer.appendChild(row);
 }
 
@@ -1621,7 +1682,9 @@ function applySettings(settings) {
     textSize: TEXT_SIZE_SCALE[settings.textSize] ? settings.textSize : DEFAULT_SETTINGS.textSize,
     theme: THEMES.includes(settings.theme) ? settings.theme : DEFAULT_SETTINGS.theme,
     buttonColor: BUTTON_COLORS.includes(settings.buttonColor) ? settings.buttonColor : DEFAULT_SETTINGS.buttonColor,
-    sectionOrder: Array.isArray(settings.sectionOrder) ? settings.sectionOrder : []
+    sectionOrder: Array.isArray(settings.sectionOrder) ? settings.sectionOrder : [],
+    autoTimeSections: AUTO_TIME_SECTIONS.filter(section => Array.isArray(settings.autoTimeSections) && settings.autoTimeSections.includes(section)),
+    fillTimesOnSave: settings.fillTimesOnSave === true
   };
 
   const root = document.documentElement;
@@ -1633,9 +1696,16 @@ function applySettings(settings) {
   // Don't move sections while the user is in the middle of dragging them
   if (!document.body.classList.contains("reordering")) applySectionOrder(appSettings.sectionOrder);
 
-  document.querySelectorAll(".setting-option").forEach(btn => {
+  document.querySelectorAll(".setting-option[data-setting]").forEach(btn => {
     btn.setAttribute("aria-pressed", String(appSettings[btn.dataset.setting] === btn.dataset.value));
   });
+  document.querySelectorAll(".setting-option[data-auto-time]").forEach(btn => {
+    const section = btn.dataset.autoTime;
+    btn.setAttribute("aria-pressed", String(section === "all"
+      ? appSettings.autoTimeSections.length === AUTO_TIME_SECTIONS.length
+      : appSettings.autoTimeSections.includes(section)));
+  });
+  document.getElementById("fill-times-on-save")?.setAttribute("aria-pressed", String(appSettings.fillTimesOnSave));
 
   const css = getComputedStyle(root);
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", css.getPropertyValue("--accent").trim());
@@ -1707,13 +1777,26 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeSettings();
 });
 
-document.querySelectorAll(".setting-option").forEach(btn => {
-  btn.addEventListener("click", async () => {
-    setSettingsStatus("Saving...");
-    const saved = await saveAppSetting({ [btn.dataset.setting]: btn.dataset.value });
-    setSettingsStatus(saved ? "Saved to your account." : "Couldn't save to your account. Please try again.", !saved);
+async function saveSettingWithStatus(change) {
+  setSettingsStatus("Saving...");
+  const saved = await saveAppSetting(change);
+  setSettingsStatus(saved ? "Saved to your account." : "Couldn't save to your account. Please try again.", !saved);
+}
+
+document.querySelectorAll(".setting-option[data-setting]").forEach(btn => {
+  btn.addEventListener("click", () => saveSettingWithStatus({ [btn.dataset.setting]: btn.dataset.value }));
+});
+document.querySelectorAll(".setting-option[data-auto-time]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const section = btn.dataset.autoTime;
+    const isOn = btn.getAttribute("aria-pressed") === "true";
+    const others = appSettings.autoTimeSections.filter(other => other !== section);
+    const sections = section === "all" ? (isOn ? [] : AUTO_TIME_SECTIONS) : isOn ? others : [...others, section];
+    saveSettingWithStatus({ autoTimeSections: [...sections] });
   });
 });
+document.getElementById("fill-times-on-save")?.addEventListener("click", () =>
+  saveSettingWithStatus({ fillTimesOnSave: !appSettings.fillTimesOnSave }));
 
 // --- REORDER SECTIONS ---
 let orderBeforeEdit = [];
@@ -4580,9 +4663,9 @@ new MutationObserver(() => {
 
 // Whether a medicine has been stopped.
 // Morning, Evening and Bedtime meds follow the user's current lists: marked ✕ or deleted means
-// stopped, and adding it again or changing its status means it isn't.
+// stopped, and marked ✓ means it isn't. One left blank is stopped after a week without being taken.
 // Cromolyn and herbal rows start empty in every log, so a missing one says nothing by itself.
-// Those count as stopped after a week without being logged.
+// Those also count as stopped after a week without being logged.
 const STOPPED_AFTER_DAYS = 7;
 
 function isMedicineStopped(item, records) {
@@ -4590,6 +4673,7 @@ function isMedicineStopped(item, records) {
   const logs = records.map(r => r.data || r).filter(log => log.date);
   const lastLog = logs.reduce((latest, log) => log.date > latest ? log.date : latest, lastTaken);
   const isThisOne = med => medicineKey(med.name) === item.key;
+  const notTakenForAWeek = countDays(lastTaken, lastLog) > STOPPED_AFTER_DAYS;
 
   const wasInLists = logs.some(log => log.date === lastTaken && listedMedicines(log).some(m => isThisOne(m) && wasTaken(m)));
   if (wasInLists) {
@@ -4597,12 +4681,13 @@ function isMedicineStopped(item, records) {
     const current = currentMedicineLists
       ? listedMedicines(currentMedicineLists)
       : logs.filter(log => log.date === lastLog).flatMap(listedMedicines);
-    return !current.some(m => isThisOne(m) && m.active !== "discontinued");
+    const listed = current.filter(m => isThisOne(m) && m.active !== "discontinued");
+    return !listed.length || (notTakenForAWeek && !listed.some(wasTaken));
   }
 
   const discontinuedLater = logs.some(log => log.date > lastTaken &&
     listedMedicines(log).some(m => isThisOne(m) && m.active === "discontinued"));
-  return discontinuedLater || countDays(lastTaken, lastLog) > STOPPED_AFTER_DAYS;
+  return discontinuedLater || notTakenForAWeek;
 }
 
 // An average type can hide a change (types 1 and 7 average to a normal-looking 4), so types
@@ -6746,16 +6831,15 @@ saveSoupBtn.addEventListener("click", () => {
   }
 
   const soupName = soupNameInput.value.trim() || `Soup ${loggedSoups.length + 1}`;
-  const createdTime = soupTimeInput?.value || currentTimeValue();
+  const wasCleared = Boolean(soupTimeInput?.dataset.clearedByUser);
+  const createdTime = soupTimeInput?.value || (autoFillsTime("soup") && !wasCleared ? currentTimeValue() : "");
 
   // Check if we are updating an existing entry
   if (editingSoupIndex !== null && loggedSoups[editingSoupIndex]) {
-    loggedSoups[editingSoupIndex] = {
-      ...loggedSoups[editingSoupIndex],
-      name: soupName,
-      time: createdTime,
-      ingredients: selectedIngredients
-    };
+    const before = loggedSoups[editingSoupIndex];
+    const after = { ...before, name: soupName, time: createdTime, ingredients: selectedIngredients };
+    if (wasCleared || untimedSoups.has(before)) untimedSoups.add(after);
+    loggedSoups[editingSoupIndex] = after;
   } else {
     // Add new entry
     loggedSoups.push({
@@ -6764,6 +6848,7 @@ saveSoupBtn.addEventListener("click", () => {
       consumedTime: "",
       ingredients: selectedIngredients
     });
+    if (wasCleared) untimedSoups.add(loggedSoups[loggedSoups.length - 1]);
   }
 
   renderSavedSoups();
